@@ -117,17 +117,17 @@ the simulated DOM has no layout while JavaScript runs.
 ## Accuracy
 
 Measured in December 2026 on 5 Storybooks and 14 app builds, about 2,000 rendered states. Each of
-the 159 findings was compared with a Chromium rendering of the same state, using `just shots`. The
+the 166 findings was compared with a Chromium rendering of the same state, using `just shots`. The
 builds are private, so these figures cannot be reproduced from this repository:
 
 | | Findings | False | Debatable |
 | --- | ---: | ---: | ---: |
-| `focus-border` | 18 | 0 | 0 |
-| Border rules (3) | 112 | 5 | 8 |
+| `focus-border` | 19 | 0 | 0 |
+| Border rules (3) | 117 | 5 | 8 |
 | `stray-divider`, `double-divider` | 12 | 0 | 4 |
 | `inset-mismatch` | 10 | 3 | 0 |
-| `text-spill`, `text-overlap` | 7 | 0 | 3 |
-| Total | 159 | 8 (5%) | 15 (9%) |
+| `text-spill`, `text-overlap` | 8 | 0 | 3 |
+| Total | 166 | 8 (5%) | 15 (9%) |
 
 The rules were tuned on these same projects, so expect more false positives on a new one. The other
 six rules reported nothing there; they are covered by test fixtures only. How many defects togi
