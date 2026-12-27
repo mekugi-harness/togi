@@ -140,7 +140,6 @@ pub struct El {
 pub struct Page {
     pub els: Vec<El>,
     pub viewport: Rect,
-    pub document_height: f64,
 }
 
 const REPLACED: &[&str] = &[

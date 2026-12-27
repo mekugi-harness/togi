@@ -252,18 +252,15 @@ impl Checker<'_> {
             };
         }
         let wanted = |rule: Rule| self.only.is_empty() || self.only.contains(&rule);
-        let mut hits = rules::check(&view.page);
-        hits.retain(|hit| wanted(hit.rule));
+        let mut hits = rules::check(&view.page, wanted);
         // Overflow that a taller window absorbs comes from a fixed-height
         // frame, such as a story decorator, not from how the page is built.
-        if hits.iter().any(|hit| hit.rule == Rule::PageScroll) {
-            let still = rules::check(&render(height + 200).page);
-            hits.retain(|hit| {
-                hit.rule != Rule::PageScroll
-                    || still
-                        .iter()
-                        .any(|other| other.rule == Rule::PageScroll && other.el == hit.el)
-            });
+        if wanted(Rule::PageScroll)
+            && let Some(hit) = rules::page_scroll(&view.page)
+            && rules::page_scroll(&render(height + 200).page)
+                .is_some_and(|other| other.el == hit.el)
+        {
+            hits.push(hit);
         }
         if wanted(Rule::FocusBorder) {
             hits.extend(focus_borders(&mut view, focused));
@@ -292,7 +289,11 @@ impl Checker<'_> {
         });
         Checked {
             blank: None,
-            repeated: rules::repeated_items(page),
+            repeated: if wanted(Rule::StrayDivider) {
+                rules::repeated_items(page)
+            } else {
+                vec![]
+            },
             findings: findings.collect(),
         }
     }

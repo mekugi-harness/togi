@@ -1,7 +1,7 @@
 //! Rules over the box model. Each one reports the element that would change in
 //! a fix, plus the measurement that triggered it.
 
-use crate::model::{El, Page, Rect, SIDES, Side};
+use crate::model::{El, Page, Rect, Side};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
@@ -86,24 +86,53 @@ impl Hit {
     }
 }
 
-pub fn check(page: &Page) -> Vec<Hit> {
+pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
+    // Some rules share a decision, e.g. a nested border takes precedence
+    // over a border stack even when only the latter is requested.
+    let dividers = wanted(Rule::StrayDivider);
+    let insets = wanted(Rule::InsetMismatch);
+    let empty = wanted(Rule::EmptyBox);
+    let rows = wanted(Rule::RowOutlier);
+    let borders = [Rule::NestedBorder, Rule::BorderStack, Rule::BorderBox]
+        .into_iter()
+        .any(&wanted);
+    let spacing = wanted(Rule::StackedPadding) || wanted(Rule::UnevenPadding);
+    let text = wanted(Rule::TextSpill) || wanted(Rule::BrokenWrap);
     let mut hits = vec![];
     for id in 0..page.els.len() {
         let el = &page.els[id];
         if !el.shown() || el.tag == "html" || el.tag == "body" {
             continue;
         }
-        stray_divider(page, id, &mut hits);
-        border_box(page, id, &mut hits);
-        inset_mismatch(page, id, &mut hits);
-        padding(page, id, &mut hits);
-        empty_box(page, id, &mut hits);
-        text_fit(page, id, &mut hits);
-        row_outlier(page, id, &mut hits);
+        if dividers {
+            stray_divider(page, id, &mut hits);
+        }
+        if borders {
+            border_box(page, id, &mut hits);
+        }
+        if insets {
+            inset_mismatch(page, id, &mut hits);
+        }
+        if spacing {
+            padding(page, id, &mut hits);
+        }
+        if empty {
+            empty_box(page, id, &mut hits);
+        }
+        if text {
+            text_fit(page, id, &mut hits);
+        }
+        if rows {
+            row_outlier(page, id, &mut hits);
+        }
     }
-    double_divider(page, &mut hits);
-    text_overlap(page, &mut hits);
-    page_scroll(page, &mut hits);
+    hits.retain(|hit| wanted(hit.rule));
+    if wanted(Rule::DoubleDivider) {
+        double_divider(page, &mut hits);
+    }
+    if wanted(Rule::TextOverlap) {
+        text_overlap(page, &mut hits);
+    }
     hits
 }
 
@@ -604,7 +633,8 @@ fn padding(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     {
         return;
     }
-    let [top, _, bottom, left] = SIDES.map(|side| edge_chain(page, id, side));
+    let [top, bottom, left] =
+        [Side::Top, Side::Bottom, Side::Left].map(|side| edge_chain(page, id, side));
     let real = |chain: &EdgeChain, side: usize| {
         chain
             .contributors
@@ -648,7 +678,7 @@ fn padding(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     // Content flush with one edge, such as a card's cover image, is a choice.
     let flush = above.min(below) < 4.0;
     // A header and the section under it each choose their own padding.
-    let sections = real(&top, 0)
+    let sections = down
         .iter()
         .chain(&real(&bottom, 2))
         .any(|c| *c != id && !(top.contributors.contains(c) && bottom.contributors.contains(c)));
@@ -852,11 +882,7 @@ fn row_outlier(page: &Page, id: usize, hits: &mut Vec<Hit>) {
 }
 
 /// The page scrolls although a full-height pane inside it already does.
-fn page_scroll(page: &Page, hits: &mut Vec<Hit>) {
-    let excess = page.document_height - page.viewport.h;
-    if excess <= 4.0 {
-        return;
-    }
+pub fn page_scroll(page: &Page) -> Option<Hit> {
     let pane = page.els.iter().position(|el| {
         el.shown()
             && el.in_flow()
@@ -865,32 +891,33 @@ fn page_scroll(page: &Page, hits: &mut Vec<Hit>) {
             && el.rect.h >= 0.5 * page.viewport.h
             && el.rect.w >= 0.4 * page.viewport.w
             && el.rect.h <= page.viewport.h
-    });
+    })?;
     // Content inside the pane extends past it legitimately; look for elements
     // outside every scrolling or clipping ancestor.
-    let Some(pane) = pane else { return };
     let lowest = (0..page.els.len())
-        .filter(|id| page.els[*id].shown() && page.els[*id].in_flow())
+        .filter(|id| {
+            let el = &page.els[*id];
+            el.rect.bottom() - page.viewport.h > 4.0 && el.shown() && el.in_flow()
+        })
         .filter(|id| {
             !page
                 .ancestors(*id)
                 .any(|a| page.els[a].style.overflow_y != "visible" || !page.els[a].in_flow())
         })
         .map(|id| page.els[id].rect.bottom())
-        .fold(0.0, f64::max);
+        .reduce(f64::max)?;
     // A long document that happens to contain a tall scrolling block is meant to
     // scroll. An app pane sits at the end of its page.
+    let excess = lowest - page.viewport.h;
     if lowest - page.els[pane].rect.bottom() > 0.25 * page.viewport.h {
-        return;
+        return None;
     }
-    if lowest - page.viewport.h > 4.0 {
-        hits.push(Hit::new(
-            Rule::PageScroll,
-            pane,
-            format!(
-                "page is {}px taller than the window although this pane scrolls",
-                round(lowest - page.viewport.h)
-            ),
-        ));
-    }
+    Some(Hit::new(
+        Rule::PageScroll,
+        pane,
+        format!(
+            "page is {}px taller than the window although this pane scrolls",
+            round(excess)
+        ),
+    ))
 }

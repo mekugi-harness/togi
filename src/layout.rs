@@ -403,22 +403,13 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             .collect();
         stack.extend(kids.into_iter().rev().map(|child| (child, Some(at))));
     }
-    let document_height = els
-        .iter()
-        .filter(|el| el.shown())
-        .map(|el| el.rect.bottom())
-        .fold(0.0, f64::max);
     let viewport = Rect {
         x: 0.0,
         y: 0.0,
         w: f64::from(size.0),
         h: f64::from(size.1),
     };
-    let mut page = Page {
-        els,
-        viewport,
-        document_height,
-    };
+    let mut page = Page { els, viewport };
     page.compute_ink();
     (page, nodes)
 }
