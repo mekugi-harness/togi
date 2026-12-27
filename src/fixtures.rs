@@ -1,0 +1,187 @@
+//! Every rule against small pages laid out through the real pipeline: one that
+//! must be reported and near misses that must stay silent.
+
+use crate::layout;
+use crate::rules::{self, RULES, Rule};
+use std::collections::BTreeSet;
+
+fn found(body: &str) -> BTreeSet<&'static str> {
+    let html = format!(
+        "<!doctype html><html><head><style>
+        *{{box-sizing:border-box;margin:0;padding:0}} body{{background:#0a0a0a;color:#eee;font:14px sans-serif}}
+        ul{{list-style:none}} .card{{background:#262626;border-radius:8px}}
+        </style></head><body>{body}</body></html>"
+    );
+    let fonts = blitz_dom::FontContext::default();
+    let dir = std::env::temp_dir();
+    let mut view = layout::render(&html, &dir, (800, 600), true, &fonts);
+    let mut hits = rules::check(&view.page);
+    hits.extend(crate::focus_borders(&mut view, &Default::default()));
+    hits.iter()
+        .filter(|hit| !hit.if_repeated)
+        .map(|hit| hit.rule.id())
+        .collect()
+}
+
+struct Case {
+    rule: Rule,
+    bad: &'static str,
+    good: &'static [&'static str],
+}
+
+const CASES: &[Case] = &[
+    Case {
+        rule: Rule::FocusBorder,
+        bad: "<style>input:focus{outline:2px solid #88f}</style><input style='width:200px;height:32px'>",
+        good: &[
+            "<style>input{border:0;background:#222}input:focus{outline:none;background:#333}</style><input style='width:200px;height:32px'>",
+        ],
+    },
+    Case {
+        // The first item keeps the divider meant for the gaps between items.
+        rule: Rule::StrayDivider,
+        bad: "<style>.g{border-top:1px solid #444;padding:12px 0}</style><div><p>Applying matches</p><div class=g>One</div><div class=g>Two</div></div>",
+        good: &[
+            "<style>.g+.g{border-top:1px solid #444}.g{padding:12px 0}</style><div><p>Applying matches</p><div class=g>One</div><div class=g>Two</div></div>",
+            "<style>.g{border-top:1px solid #444;padding:12px 0}</style><div><h2>Items</h2><div class=g>One</div><div class=g>Two</div></div>",
+            "<style>li{border-bottom:1px solid #444;padding:12px 0}</style><ul><li>One</li><li><b>Two</b></li><li>Three</li></ul>",
+        ],
+    },
+    Case {
+        rule: Rule::DoubleDivider,
+        bad: "<div style='border-bottom:1px solid #555;padding:8px'>Head</div><div style='border-top:1px solid #555;padding:8px'>Body</div>",
+        good: &[
+            "<div style='border-bottom:1px solid #555;padding:8px'>Head</div><div style='padding:8px'>Body</div>",
+        ],
+    },
+    Case {
+        rule: Rule::NestedBorder,
+        bad: "<div style='border:1px solid #555;padding:12px'><div style='border:1px solid #555;padding:12px;height:60px'>Inner</div></div>",
+        good: &["<div class=card style='padding:12px'><p>Inner</p></div>"],
+    },
+    Case {
+        rule: Rule::BorderStack,
+        bad: "<div class=card style='border:1px solid #555;padding:12px;height:60px'>Card</div>",
+        good: &[
+            "<div class=card style='padding:12px;height:60px'>Card</div>",
+            "<button class=card style='border:1px solid #555;width:200px;height:60px'>Pick</button>",
+            "<p style='width:200px;line-height:26px'>Use <code class=card style='border:1px solid #555'>a long inline code span that wraps over lines</code></p>",
+            // An accent outline shows which of the two is chosen.
+            "<div class=card style='border:2px solid #66f;height:60px'>Chosen</div><div class=card style='border:2px solid transparent;height:60px'>Other</div>",
+        ],
+    },
+    Case {
+        // A spread shadow draws the same line as a border.
+        rule: Rule::BorderStack,
+        bad: "<div class=card style='box-shadow:0 0 0 1px rgb(90,90,90);height:60px'>Card</div>",
+        good: &["<div class=card style='box-shadow:0 4px 12px rgb(0,0,0);height:60px'>Card</div>"],
+    },
+    Case {
+        rule: Rule::BorderBox,
+        bad: "<div style='border:1px solid #555;padding:12px;height:60px'>Card</div>",
+        good: &["<div style='padding:12px;height:60px'>Card</div>"],
+    },
+    Case {
+        rule: Rule::InsetMismatch,
+        bad: "<div><div style='padding:12px 16px'>Applying matches</div><section><h3>Similar images</h3></section></div>",
+        good: &[
+            "<div><div style='padding:12px 0'>Applying matches</div><section><h3>Similar images</h3></section></div>",
+            "<div><div style='height:40px;background:#334'></div><div style='padding:12px 16px'>Caption under a full-width bar</div></div>",
+            // The status lines up with the label after the leading dot.
+            "<div><div style='display:flex;gap:8px'><i style='width:8px;height:8px;background:#5c5'></i><b>worker</b></div><div style='padding-left:16px'>Done</div></div>",
+        ],
+    },
+    Case {
+        rule: Rule::StackedPadding,
+        bad: "<div class=card style='padding:16px'><div style='padding:16px'>Twice</div></div>",
+        good: &["<div class=card style='padding:16px'><div>Once</div></div>"],
+    },
+    Case {
+        rule: Rule::UnevenPadding,
+        bad: "<div class=card style='padding:8px 16px 32px'><p>Lopsided</p></div>",
+        good: &[
+            "<div class=card style='padding:16px'><p>Even</p></div>",
+            "<div class=card><div style='padding:12px 16px'>Header</div><div style='padding:56px 16px;text-align:center'>Nothing yet</div></div>",
+        ],
+    },
+    Case {
+        rule: Rule::EmptyBox,
+        bad: "<div style='border:1px solid #555;height:40px'></div>",
+        good: &["<div contenteditable=true><ul><li style='height:20px'></li></ul></div>"],
+    },
+    Case {
+        rule: Rule::TextSpill,
+        bad: "<div style='width:100px;overflow:hidden;white-space:nowrap'>Much longer than its box can hold</div>",
+        good: &[
+            "<div style='width:100px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis'>Much longer than its box can hold</div>",
+            "<div style='width:100px;overflow-x:auto;white-space:nowrap'>Much longer than its box can hold</div>",
+        ],
+    },
+    Case {
+        rule: Rule::BrokenWrap,
+        bad: "<div style='width:10px;word-break:break-all'>Dependencies</div>",
+        good: &["<div style='width:200px'>Dependencies</div>"],
+    },
+    Case {
+        rule: Rule::TextOverlap,
+        bad: "<p>First line of text</p><p style='margin-top:-14px'>Second line of text</p>",
+        good: &["<p>First line of text</p><p>Second line of text</p>"],
+    },
+    Case {
+        rule: Rule::RowOutlier,
+        bad: "<style>.r{display:flex;justify-content:space-between;height:32px}</style><div><div class=r>A<button>Edit</button></div><div class=r>B<button>Edit</button></div><div class=r style='padding-right:12px'>C<button>Edit</button></div></div>",
+        good: &[
+            "<style>.r{display:flex;justify-content:space-between;height:32px}</style><div><div class=r>A<button>Edit</button></div><div class=r>B<button>Edit</button></div><div class=r>C<button>Edit</button></div></div>",
+        ],
+    },
+    Case {
+        rule: Rule::PageScroll,
+        bad: "<header style='height:80px'>Bar</header><div style='height:600px;overflow-y:auto'><p>Pane</p></div>",
+        good: &[
+            "<header style='height:80px'>Bar</header><div style='height:520px;overflow-y:auto'><p>Pane</p></div>",
+            "<p>Guide</p><div style='height:500px;overflow:auto'>Example</div><p style='height:900px'>More text</p>",
+        ],
+    },
+];
+
+#[test]
+fn every_rule_has_a_case() {
+    let covered: BTreeSet<&str> = CASES.iter().map(|case| case.rule.id()).collect();
+    assert_eq!(covered, RULES.iter().map(|rule| rule.id()).collect());
+}
+
+#[test]
+fn reports_defects_and_ignores_near_misses() {
+    let mut wrong = vec![];
+    for case in CASES {
+        let id = case.rule.id();
+        if !found(case.bad).contains(id) {
+            wrong.push(format!("{id} missed: {}", case.bad));
+        }
+        for good in case.good {
+            if found(good).contains(id) {
+                wrong.push(format!("{id} false positive: {good}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn finds_text_placed_straight_in_a_flex_container() {
+    let fonts = blitz_dom::FontContext::default();
+    let html = "<button style='display:inline-flex'>Save</button>";
+    let view = layout::render(html, &std::env::temp_dir(), (800, 600), true, &fonts);
+    assert!(!view.page.is_blank());
+}
+
+#[test]
+fn moves_boxes_by_their_translation() {
+    let fonts = blitz_dom::FontContext::default();
+    let html = "<div style='position:fixed;left:50%;top:50%;translate:-50% -50%;width:200px;height:100px'><p>Dialog</p></div>";
+    let view = layout::render(html, &std::env::temp_dir(), (800, 600), true, &fonts);
+    let dialog = view.page.els.iter().find(|el| el.rect.w == 200.0).unwrap();
+    assert_eq!((dialog.rect.x, dialog.rect.y), (300.0, 250.0));
+    let text = view.page.els.iter().find_map(|el| el.text_rect).unwrap();
+    assert!(dialog.rect.x <= text.x && text.y >= dialog.rect.y);
+}

@@ -1,0 +1,27 @@
+[package]
+name = "togi"
+version = "0.1.0"
+edition = "2024"
+description = "Browserless static analyzer for rendered UI defects"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["svg", "woff", "system-fonts", "floats"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+color = "0.3"
+ignore = "0.4"
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+clap = { version = "4.6", features = ["derive"] }
+rayon = "1.11"
+stylo_static_prefs = "0.26"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.9"
+
+[profile.dev]
+debug = 1
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

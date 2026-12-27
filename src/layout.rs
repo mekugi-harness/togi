@@ -1,0 +1,468 @@
+//! Lays a DOM snapshot out with Blitz and extracts the box model.
+
+use crate::model::{El, Page, Rect, Rgba, SIDES, Side, Style};
+use blitz_dom::{BaseDocument, DocumentConfig, FontContext, Node, NodeData, NodeId};
+use blitz_html::HtmlDocument;
+use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
+use blitz_traits::shell::{ColorScheme, Viewport};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const ORIGIN: &str = "http://togi.invalid/";
+
+/// Serves stylesheets, fonts and images from the build directory only.
+struct BuildFiles(PathBuf);
+
+impl NetProvider for BuildFiles {
+    fn fetch(&self, _doc: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let url = request.url.to_string();
+        if request.url.scheme() == "data" {
+            return match data_url(&url) {
+                Some(bytes) => handler.bytes(url, Bytes::from(bytes)),
+                None => handler.error(url, "unsupported data URL".into()),
+            };
+        }
+        let path = self.0.join(request.url.path().trim_start_matches('/'));
+        let inside = path
+            .canonicalize()
+            .is_ok_and(|path| path.starts_with(&self.0));
+        match std::fs::read(&path) {
+            Ok(bytes) if inside && url.starts_with(ORIGIN) => {
+                handler.bytes(url, Bytes::from(bytes))
+            }
+            _ => handler.error(url, "outside the build directory".into()),
+        }
+    }
+}
+
+fn data_url(url: &str) -> Option<Vec<u8>> {
+    let (head, body) = url.strip_prefix("data:")?.split_once(',')?;
+    let body = percent_decode(body);
+    if !head.ends_with(";base64") {
+        return Some(body);
+    }
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    let (mut buffer, mut bits) = (0u32, 0);
+    for byte in body {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => continue,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn percent_decode(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%').then(|| text.get(i + 1..i + 3)).flatten();
+        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(value) => {
+                out.push(value);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+pub struct Rendered {
+    doc: HtmlDocument,
+    pub page: Page,
+    /// Model index to Blitz node, for restyling elements on focus.
+    nodes: Vec<NodeId>,
+}
+
+pub fn render(
+    html: &str,
+    root: &Path,
+    size: (u32, u32),
+    dark: bool,
+    fonts: &FontContext,
+) -> Rendered {
+    let scheme = if dark {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    };
+    // Blitz leaves `:has()` off, but shipped stylesheets rely on it.
+    stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    let mut doc = HtmlDocument::from_html(
+        html,
+        DocumentConfig {
+            viewport: Some(Viewport::new(size.0, size.1, 1.0, scheme)),
+            base_url: Some(ORIGIN.into()),
+            net_provider: Some(Arc::new(BuildFiles(root.to_path_buf()))),
+            font_ctx: Some(fonts.clone()),
+            ..Default::default()
+        },
+    );
+    // Stylesheets request fonts and images once parsed, so settle in passes.
+    for _ in 0..4 {
+        doc.resolve_at_frame_time();
+    }
+    let (page, nodes) = extract(&doc, size, dark);
+    Rendered { doc, page, nodes }
+}
+
+impl Rendered {
+    /// Outline, shadow and border of an element and its closest ancestors while
+    /// that element holds keyboard focus.
+    pub fn focused(&mut self, id: usize, depth: usize) -> Vec<(usize, Frame)> {
+        self.doc.set_focus_to(self.nodes[id]);
+        self.doc.resolve_at_frame_time();
+        std::iter::once(id)
+            .chain(self.page.ancestors(id).take(depth))
+            .map(|el| (el, frame(&self.doc, self.nodes[el])))
+            .collect()
+    }
+
+    pub fn unfocused(&mut self, id: usize, depth: usize) -> Vec<Frame> {
+        self.doc.clear_focus();
+        self.doc.resolve_at_frame_time();
+        std::iter::once(id)
+            .chain(self.page.ancestors(id).take(depth))
+            .map(|el| frame(&self.doc, self.nodes[el]))
+            .collect()
+    }
+}
+
+/// The paint that can draw a line around an element.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub outline: Option<String>,
+    pub shadow: Option<String>,
+    pub border: Option<String>,
+}
+
+fn frame(doc: &BaseDocument, node: NodeId) -> Frame {
+    let get = |name: &str| doc.resolved_style_value(node, name);
+    let outline = {
+        let width = px(&get("outline-width"));
+        let style = get("outline-style");
+        let color = get("outline-color");
+        (width > 0.0 && style != "none" && parse_color(&color).alpha() > 0.02)
+            .then(|| format!("{width}px {style}"))
+    };
+    let shadow = get("box-shadow");
+    let border = (px(&get("border-top-width")) > 0.0)
+        .then(|| get("border-top-color"))
+        .filter(|color| parse_color(color).alpha() > 0.02);
+    Frame {
+        outline,
+        shadow: painted_layers(&shadow, true)
+            .last()
+            .map(|layer| layer.to_string()),
+        border,
+    }
+}
+
+pub fn px(value: &str) -> f64 {
+    value
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.trim_end_matches("px").parse().ok())
+        .unwrap_or(0.0)
+}
+
+pub fn parse_color(value: &str) -> Rgba {
+    color::parse_color(value)
+        .map(|color| Rgba(color.to_alpha_color::<color::Srgb>().components))
+        .unwrap_or_default()
+}
+
+/// Splits on commas outside parentheses.
+fn layers(value: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0, 0, vec![]);
+    for (i, c) in value.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(value[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(value[start..].trim());
+    out
+}
+
+/// The shadow layers that paint something. Utility frameworks pad the list with
+/// transparent placeholders.
+fn painted_layers(value: &str, include_inset: bool) -> Vec<&str> {
+    if value == "none" {
+        return vec![];
+    }
+    let paints = |layer: &&str| {
+        let end = layer.find(')').map_or(0, |i| i + 1);
+        let color = if end > 0 {
+            &layer[..end]
+        } else {
+            layer.split_whitespace().next().unwrap_or("")
+        };
+        let lengths = &layer[color.len()..];
+        parse_color(color).alpha() > 0.02
+            && (include_inset || !layer.contains("inset"))
+            && lengths
+                .split_whitespace()
+                .any(|v| v.ends_with("px") && px(v) != 0.0)
+    };
+    layers(value).into_iter().filter(paints).collect()
+}
+
+/// The colour of a shadow layer that draws a thin, sharp line on every side.
+fn ring(layer: &str) -> Option<Rgba> {
+    let color = &layer[..layer.find(')')? + 1];
+    let mut lengths = layer[color.len()..]
+        .split_whitespace()
+        .filter(|v| v.ends_with("px"))
+        .map(px);
+    let (x, y, blur, spread) = (
+        lengths.next()?,
+        lengths.next()?,
+        lengths.next()?,
+        lengths.next()?,
+    );
+    (x == 0.0 && y == 0.0 && blur == 0.0 && (0.5..=4.0).contains(&spread))
+        .then(|| parse_color(color))
+}
+
+fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
+    let get = |name: &str| doc.resolved_style_value(node, name);
+    let quad = |prefix: &str, suffix: &str| -> [f64; 4] {
+        ["top", "right", "bottom", "left"].map(|side| px(&get(&format!("{prefix}-{side}{suffix}"))))
+    };
+    let box_shadow = get("box-shadow");
+    let opacity: f32 = get("opacity").parse().unwrap_or(1.0);
+    Style {
+        display: get("display"),
+        position: get("position"),
+        float: get("float"),
+        flex_direction: get("flex-direction"),
+        text_align: get("text-align"),
+        overflow_x: get("overflow-x"),
+        overflow_y: get("overflow-y"),
+        text_overflow: get("text-overflow"),
+        grows: get("min-width").ends_with("-content"),
+        cursor: get("cursor"),
+        // Treats a hidden or fully transparent ancestor as hiding its subtree.
+        visible: get("visibility") == "visible"
+            && opacity > 0.02
+            && parent.is_none_or(|p| p.visible),
+        background: parse_color(&get("background-color")),
+        background_image: get("background-image") != "none",
+        shadow: painted_layers(&box_shadow, false)
+            .into_iter()
+            .any(|layer| ring(layer).is_none()),
+        ring: painted_layers(&box_shadow, true).into_iter().find_map(ring),
+        border_width: quad("border", "-width"),
+        border_color: SIDES.map(|side| {
+            let side = match side {
+                Side::Top => "top",
+                Side::Right => "right",
+                Side::Bottom => "bottom",
+                Side::Left => "left",
+            };
+            match get(&format!("border-{side}-style")).as_str() {
+                "none" | "hidden" => Rgba::default(),
+                _ => parse_color(&get(&format!("border-{side}-color"))),
+            }
+        }),
+        padding: quad("padding", ""),
+        margin: quad("margin", ""),
+        animated: get("animation-name") != "none",
+    }
+}
+
+/// The element's own text, including text placed straight in a flex or grid
+/// container, which the engine wraps in anonymous blocks.
+fn text_box(doc: &BaseDocument, node: &Node) -> Option<(Rect, usize)> {
+    inline_box(doc, node).or_else(|| {
+        let children = node.layout_children.borrow();
+        children
+            .as_ref()?
+            .iter()
+            .filter_map(|id| doc.get_node(*id))
+            .filter(|child| matches!(child.data, NodeData::AnonymousBlock(_)))
+            .filter_map(|child| inline_box(doc, child))
+            .reduce(|a, b| (a.0.union(b.0), a.1.max(b.1)))
+    })
+}
+
+fn inline_box(doc: &BaseDocument, node: &Node) -> Option<(Rect, usize)> {
+    let layout = &node.element_data()?.inline_layout_data.as_ref()?.layout;
+    let outer = doc.get_client_bounding_rect(node.id)?;
+    let geometry = node.unrounded_layout();
+    let left = outer.x + f64::from(geometry.border.left + geometry.padding.left);
+    let top = outer.y + f64::from(geometry.border.top + geometry.padding.top);
+    let mut all: Option<Rect> = None;
+    let mut lines = 0;
+    for line in layout.lines() {
+        let m = line.metrics();
+        let width = f64::from(m.advance - m.hanging_advance);
+        if width <= 0.0 {
+            continue;
+        }
+        lines += 1;
+        let rect = Rect {
+            x: left + f64::from(m.offset),
+            y: top + f64::from(m.block_min_coord),
+            w: width,
+            h: f64::from(m.block_max_coord - m.block_min_coord),
+        };
+        all = Some(all.map_or(rect, |sum| sum.union(rect)));
+    }
+    all.map(|rect| (rect, lines))
+}
+
+/// The translation of an element's own transform. Layout ignores transforms, and
+/// scaling or rotating a box does not change how its parts line up.
+fn shift(node: &Node) -> (f64, f64) {
+    node.transform().as_deref().map_or((0.0, 0.0), |matrix| {
+        let [a, b, c, d, x, y] = matrix.as_coeffs();
+        let still = [a - 1.0, b, c, d - 1.0].iter().all(|v| v.abs() < 1e-6);
+        if still { (x, y) } else { (0.0, 0.0) }
+    })
+}
+
+fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeId>) {
+    let mut els: Vec<El> = vec![];
+    let mut nodes = vec![];
+    let canvas = if dark {
+        Rgba([0.07, 0.07, 0.07, 1.0])
+    } else {
+        Rgba([1.0; 4])
+    };
+    let mut stack = vec![(doc.root_element().id, None::<usize>)];
+    let mut index: HashMap<NodeId, usize> = HashMap::new();
+    // How far transforms move each element from where layout put it.
+    let mut shifts: Vec<(f64, f64)> = vec![];
+    while let Some((id, parent)) = stack.pop() {
+        let Some(node) = doc.get_node(id) else {
+            continue;
+        };
+        if !matches!(node.data, NodeData::Element(_)) {
+            continue;
+        }
+        let data = node.element_data().expect("element node");
+        let tag = data.name.local.to_string();
+        if tag == "head" {
+            continue;
+        }
+        let pseudo = parent.is_some_and(|p: usize| {
+            doc.get_node(nodes[p])
+                .is_some_and(|host: &Node| host.before() == Some(id) || host.after() == Some(id))
+        });
+        let attr = |name: &str| {
+            data.attrs
+                .iter()
+                .find(|a| &*a.name.local == name)
+                .map(|a| a.value.to_string())
+                .unwrap_or_default()
+        };
+        let style = style(doc, id, parent.map(|p| &els[p].style));
+        let inherited = parent.map_or((0.0, 0.0), |p| shifts[p]);
+        let own = shift(node);
+        let shift = (inherited.0 + own.0, inherited.1 + own.1);
+        let rect = doc
+            .get_client_bounding_rect(id)
+            .map(|r| Rect {
+                x: r.x,
+                y: r.y,
+                w: r.width,
+                h: r.height,
+            })
+            .unwrap_or_default()
+            .moved(shift);
+        let backdrop = parent.map_or(canvas, |p| els[p].style.background.over(els[p].backdrop));
+        let text_box = text_box(doc, node);
+        let own_text: String = node
+            .children
+            .iter()
+            .filter_map(|child| {
+                doc.get_node(*child)?
+                    .text_data()
+                    .map(|t| t.content.to_string())
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let hidden = style.display == "none";
+        let at = els.len();
+        els.push(El {
+            parent,
+            children: vec![],
+            tag: if pseudo {
+                "::pseudo".into()
+            } else {
+                tag.clone()
+            },
+            class: attr("class"),
+            role: attr("role"),
+            editable: matches!(attr("contenteditable").as_str(), "true" | "plaintext-only"),
+            focusable: node.is_focussable()
+                && attr("tabindex") != "-1"
+                && attr("disabled").is_empty(),
+            aria_hidden: attr("aria-hidden") == "true",
+            rect,
+            style,
+            text_rect: text_box.map(|t| t.0.moved(shift)),
+            lines: text_box.map_or(0, |t| t.1),
+            text: own_text.split_whitespace().collect::<Vec<_>>().join(" "),
+            backdrop,
+            ink: None,
+        });
+        shifts.push(shift);
+        nodes.push(id);
+        index.insert(id, at);
+        if let Some(parent) = parent {
+            els[parent].children.push(at);
+        }
+        if hidden || tag == "svg" {
+            continue;
+        }
+        let kids: Vec<NodeId> = node
+            .before()
+            .into_iter()
+            .chain(node.children.iter().copied())
+            .chain(node.after())
+            .collect();
+        stack.extend(kids.into_iter().rev().map(|child| (child, Some(at))));
+    }
+    let document_height = els
+        .iter()
+        .filter(|el| el.shown())
+        .map(|el| el.rect.bottom())
+        .fold(0.0, f64::max);
+    let viewport = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: f64::from(size.0),
+        h: f64::from(size.1),
+    };
+    let mut page = Page {
+        els,
+        viewport,
+        document_height,
+    };
+    page.compute_ink();
+    (page, nodes)
+}

@@ -1,0 +1,1 @@
+{ "name": "togi-runtime", "private": true, "type": "module", "dependencies": { "happy-dom": "21.0.4", "@happy-dom/global-registrator": "21.0.4" } }
