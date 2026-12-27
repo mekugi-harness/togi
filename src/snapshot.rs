@@ -270,6 +270,46 @@ mod tests {
     }
 
     #[test]
+    fn captures_live_fields_without_editing_the_next_viewport() {
+        let root = std::env::temp_dir().join(format!("togi-fields-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            root.join("index.html"),
+            r#"<html><head><title>Ignored</title><style>p{color:red}</style></head>
+            <body><div class="box sb-wrapper">Ignored</div><p>Retained</p>
+            <input value="initial"><input type="checkbox"><textarea>before</textarea>
+            <script>
+            const [text, box] = document.querySelectorAll('input');
+            text.value = 'after';
+            box.checked = true;
+            document.querySelector('textarea').value = 'one & two';
+            new MutationObserver(() => document.querySelector('p').textContent = 'Mutated')
+              .observe(text, {attributes: true});
+            </script></body></html>"#,
+        )
+        .unwrap();
+        let script = root.join("runtime.js");
+        std::fs::write(&script, RUNTIME).unwrap();
+        let job = serde_json::json!({
+            "mode": "app", "entries": [{"id": "/"}], "root": root, "timeoutMs": 1500,
+            "widths": [1280, 390], "height": 800, "dark": true,
+        });
+        let (states, trouble) =
+            run_batch(&script, &job.to_string(), Duration::from_secs(20)).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(states.len(), 2, "{trouble}");
+        for state in states {
+            let html = state.document();
+            assert!(html.contains("Retained"), "{html}");
+            assert!(html.contains(r#"value="after""#));
+            assert!(html.contains("checked"));
+            assert!(html.contains("one &amp; two"));
+            assert!(html.contains("p{color:red}"));
+            assert!(!html.contains("Ignored"));
+        }
+    }
+
+    #[test]
     fn keeps_complete_states_before_a_crash() {
         let script = format!("{OK}process.stdout.write('{{'); process.exit(3)");
         let (states, lost) = run(&script, Duration::from_secs(20));
