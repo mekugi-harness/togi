@@ -4,7 +4,7 @@ default:
 
 # Rebuild the JavaScript runtime that is embedded in the binary
 bundle:
-    cd runtime && bun install --frozen-lockfile && bun build snapshot.ts --target=bun --minify --outfile=dist/snapshot.js
+    cd runtime && bun install --frozen-lockfile && bun run check && bun run build
 
 # Install togi into Cargo's bin directory
 install:

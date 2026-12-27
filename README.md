@@ -11,10 +11,15 @@ The name is 研ぎ, the polishing that brings out the flaws in a blade.
 
 ## Install
 
-Requires stable Rust and [Bun](https://bun.sh), which runs the page's JavaScript.
+togi needs [Bun](https://bun.sh) on `PATH` to run the page's JavaScript.
+
+Prebuilt binaries for Linux (x64, arm64) and macOS (arm64) are on
+[GitHub Releases](https://github.com/mekugi-harness/togi/releases), with SHA256 checksums. To build
+with stable Rust instead:
 
 ```bash
-just install        # or: cargo install --locked --path .
+cargo install --git https://github.com/mekugi-harness/togi
+just install        # from a local checkout
 ```
 
 ## First check
@@ -143,6 +148,8 @@ to 97% of the elements sampled from each Storybook.
 just check          # formatting, lint, embedded runtime and rule fixtures
 just bundle         # after editing runtime/snapshot.ts
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the release steps.
 
 Every rule has a fixture in `src/fixtures.rs` with a defect it must report and near misses it must
 leave alone. Add the near miss first when you fix a false positive.
