@@ -2,24 +2,27 @@
 //! must be reported and near misses that must stay silent.
 
 use crate::layout;
-use crate::rules::{self, RULES, Rule};
+use crate::rules::{RULES, Rule};
+use crate::{Checker, Cli, Command};
+use clap::Parser;
 use std::collections::BTreeSet;
 
-fn found(body: &str) -> BTreeSet<&'static str> {
+fn found(checker: &Checker<'_>, body: &str) -> BTreeSet<String> {
     let html = format!(
         "<!doctype html><html><head><style>
         *{{box-sizing:border-box;margin:0;padding:0}} body{{background:#0a0a0a;color:#eee;font:14px sans-serif}}
         ul{{list-style:none}} .card{{background:#262626;border-radius:8px}}
         </style></head><body>{body}</body></html>"
     );
-    let fonts = blitz_dom::FontContext::default();
-    let dir = std::env::temp_dir();
-    let mut view = layout::render(&html, &dir, (800, 600), true, &fonts);
-    let mut hits = rules::check(&view.page);
-    hits.extend(crate::focus_borders(&mut view, &mut Default::default()));
-    hits.iter()
-        .filter(|hit| !hit.if_repeated)
-        .map(|hit| hit.rule.id())
+    let state = serde_json::from_value(serde_json::json!({
+        "id": "/", "source": "", "status": "rendered", "note": "",
+        "html": html, "width": 800, "css": []
+    }))
+    .unwrap();
+    let checked = checker.state(&state, &mut Default::default());
+    crate::merge(vec![checked], &mut Default::default())
+        .into_iter()
+        .map(|finding| finding.rule)
         .collect()
 }
 
@@ -136,8 +139,10 @@ const CASES: &[Case] = &[
     },
     Case {
         rule: Rule::PageScroll,
-        bad: "<header style='height:80px'>Bar</header><div style='height:600px;overflow-y:auto'><p>Pane</p></div>",
+        bad: "<header style='height:80px'>Bar</header><div style='height:100vh;overflow-y:auto'><p>Pane</p></div>",
         good: &[
+            // A taller viewport absorbs overflow from a fixed-height frame.
+            "<header style='height:80px'>Bar</header><div style='height:600px;overflow-y:auto'><p>Pane</p></div>",
             "<header style='height:80px'>Bar</header><div style='height:520px;overflow-y:auto'><p>Pane</p></div>",
             "<p>Guide</p><div style='height:500px;overflow:auto'>Example</div><p style='height:900px'>More text</p>",
         ],
@@ -152,14 +157,25 @@ fn every_rule_has_a_case() {
 
 #[test]
 fn reports_defects_and_ignores_near_misses() {
+    let Command::Check(args) = Cli::parse_from(["togi", "check", ".", "--height", "600"]).command
+    else {
+        unreachable!()
+    };
+    let checker = Checker {
+        args: &args,
+        root: &args.build,
+        dark: true,
+        only: &[],
+        fonts: blitz_dom::FontContext::default(),
+    };
     let mut wrong = vec![];
     for case in CASES {
         let id = case.rule.id();
-        if !found(case.bad).contains(id) {
+        if !found(&checker, case.bad).contains(id) {
             wrong.push(format!("{id} missed: {}", case.bad));
         }
         for good in case.good {
-            if found(good).contains(id) {
+            if found(&checker, good).contains(id) {
                 wrong.push(format!("{id} false positive: {good}"));
             }
         }
@@ -172,7 +188,8 @@ fn finds_text_placed_straight_in_a_flex_container() {
     let fonts = blitz_dom::FontContext::default();
     let html = "<button style='display:inline-flex'>Save</button>";
     let view = layout::render(html, &std::env::temp_dir(), (800, 600), true, &fonts);
-    assert!(!view.page.is_blank());
+    let button = view.page.els.iter().find(|el| el.tag == "button").unwrap();
+    assert!(button.text_rect.is_some_and(|rect| !rect.is_empty()));
 }
 
 #[test]
@@ -180,10 +197,10 @@ fn moves_boxes_by_their_translation() {
     let fonts = blitz_dom::FontContext::default();
     let html = "<div style='position:fixed;left:50%;top:50%;translate:-50% -50%;width:200px;height:100px'><p>Dialog</p></div>";
     let view = layout::render(html, &std::env::temp_dir(), (800, 600), true, &fonts);
-    let dialog = view.page.els.iter().find(|el| el.rect.w == 200.0).unwrap();
+    let dialog = view.page.els.iter().find(|el| el.tag == "div").unwrap();
     assert_eq!((dialog.rect.x, dialog.rect.y), (300.0, 250.0));
     let text = view.page.els.iter().find_map(|el| el.text_rect).unwrap();
-    assert!(dialog.rect.x <= text.x && text.y >= dialog.rect.y);
+    assert_eq!(text.intersect(dialog.rect), Some(text));
 }
 
 #[test]

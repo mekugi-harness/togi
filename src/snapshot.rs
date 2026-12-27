@@ -269,17 +269,26 @@ mod tests {
     }
 
     #[test]
-    fn reports_states_lost_to_a_crash_or_an_endless_loop() {
-        for (end, limit, says) in [
-            ("process.exit(3)", 20_000, "ended early"),
-            ("await 0; for (;;) {}", 3_000, "did not finish"),
-        ] {
-            let (states, lost) = run(&format!("{OK}{end}"), Duration::from_millis(limit));
-            assert_eq!(states.len(), 1);
-            assert_eq!(lost.len(), 1);
-            assert_eq!(lost[0].id, "/broken");
-            assert_eq!(lost[0].status, "failed");
-            assert!(lost[0].note.contains(says), "{}", lost[0].note);
+    fn keeps_complete_states_before_a_crash() {
+        let script = format!("{OK}process.stdout.write('{{'); process.exit(3)");
+        let (states, lost) = run(&script, Duration::from_secs(20));
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].id, "/ok");
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].id, "/broken");
+        assert_eq!(lost[0].status, "failed");
+        assert!(lost[0].note.contains("ended early"), "{}", lost[0].note);
+    }
+
+    #[test]
+    fn reports_every_missing_state_when_a_worker_stalls() {
+        // Nothing needs to run before the deadline, even on a slow CI host.
+        let (states, lost) = run("setInterval(() => {}, 1000)", Duration::from_millis(100));
+        assert!(states.is_empty());
+        assert_eq!(lost.len(), 2);
+        for state in lost {
+            assert_eq!(state.status, "failed");
+            assert!(state.note.contains("did not finish"), "{}", state.note);
         }
     }
 }

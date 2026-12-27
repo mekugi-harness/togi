@@ -158,24 +158,7 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
                 .collect::<Vec<_>>()
         })
         .collect();
-    let mut merged: BTreeMap<Key, Finding> = BTreeMap::new();
-    // Findings from states that could not prove the component repeats.
-    let mut maybe: BTreeMap<Key, Finding> = BTreeMap::new();
-    let mut repeated: HashSet<String> = HashSet::new();
-    for state in checked {
-        coverage.blank.extend(state.blank);
-        repeated.extend(state.repeated);
-        for (rule, unsure, finding) in state.findings {
-            let target = if unsure { &mut maybe } else { &mut merged };
-            add(target, (rule, finding.element.clone()), finding);
-        }
-    }
-    for (key, finding) in maybe {
-        if repeated.contains(&key.1) {
-            add(&mut merged, key, finding);
-        }
-    }
-    let mut findings: Vec<Finding> = merged.into_values().collect();
+    let mut findings = merge(checked, &mut coverage);
     let accepted = allow::load(args.config.as_deref())?.apply(&mut findings);
     if let Some(source) = &args.source {
         let index = source::Index::build(source);
@@ -198,6 +181,27 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+fn merge(checked: Vec<Checked>, coverage: &mut report::Coverage) -> Vec<Finding> {
+    let mut merged: BTreeMap<Key, Finding> = BTreeMap::new();
+    // Findings from states that could not prove the component repeats.
+    let mut maybe: BTreeMap<Key, Finding> = BTreeMap::new();
+    let mut repeated: HashSet<String> = HashSet::new();
+    for state in checked {
+        coverage.blank.extend(state.blank);
+        repeated.extend(state.repeated);
+        for (rule, unsure, finding) in state.findings {
+            let target = if unsure { &mut maybe } else { &mut merged };
+            add(target, (rule, finding.element.clone()), finding);
+        }
+    }
+    for (key, finding) in maybe {
+        if repeated.contains(&key.1) {
+            add(&mut merged, key, finding);
+        }
+    }
+    merged.into_values().collect()
 }
 
 fn add(target: &mut BTreeMap<Key, Finding>, key: Key, finding: Finding) {
