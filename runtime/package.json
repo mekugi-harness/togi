@@ -1,1 +1,17 @@
-{ "name": "togi-runtime", "private": true, "type": "module", "dependencies": { "happy-dom": "21.0.4", "@happy-dom/global-registrator": "21.0.4" } }
+{
+  "name": "togi-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "happy-dom": "21.0.4",
+    "@happy-dom/global-registrator": "21.0.4"
+  },
+  "scripts": {
+    "build": "bun build snapshot.ts --target=bun --minify --outfile=dist/snapshot.js",
+    "check": "bunx tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}
