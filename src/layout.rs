@@ -81,24 +81,23 @@ pub fn render(
 }
 
 impl Rendered {
-    /// Outline, shadow and border of an element and its closest ancestors while
-    /// that element holds keyboard focus.
-    pub fn focused(&mut self, id: usize, depth: usize) -> Vec<(usize, Frame)> {
+    pub fn clear_focus(&mut self) {
+        if self.doc.get_focussed_node_id().is_some() {
+            self.doc.clear_focus();
+            self.doc.resolve_at_frame_time();
+        }
+    }
+
+    pub fn focus(&mut self, id: usize) {
         self.doc.set_focus_to(self.nodes[id]);
         self.doc.resolve_at_frame_time();
+    }
+
+    /// Outline, shadow and border of an element and its closest ancestors.
+    pub fn frames(&self, id: usize, depth: usize) -> impl Iterator<Item = (usize, Frame)> {
         std::iter::once(id)
             .chain(self.page.ancestors(id).take(depth))
             .map(|el| (el, frame(&self.doc, self.nodes[el])))
-            .collect()
-    }
-
-    pub fn unfocused(&mut self, id: usize, depth: usize) -> Vec<Frame> {
-        self.doc.clear_focus();
-        self.doc.resolve_at_frame_time();
-        std::iter::once(id)
-            .chain(self.page.ancestors(id).take(depth))
-            .map(|el| frame(&self.doc, self.nodes[el]))
-            .collect()
     }
 }
 

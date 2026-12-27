@@ -217,6 +217,19 @@ fn moves_boxes_by_their_translation() {
 }
 
 #[test]
+fn compares_sibling_controls_to_the_same_unfocused_wrapper() {
+    let hits = findings(
+        &checker(&[Rule::FocusBorder]),
+        "<style>button:focus,input:focus{outline:none}
+         div:focus-within{outline:1px solid red}</style>
+         <div><button>Save</button><input></div>",
+    );
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].element.starts_with("div"));
+    assert_eq!(hits[0].count, 2);
+}
+
+#[test]
 fn checks_focus_again_where_the_width_changes_it() {
     let fonts = blitz_dom::FontContext::default();
     let html = "<style>input:focus{outline:none}@media(max-width:600px){input:focus{outline:2px solid #88f}}</style><input style='width:200px;height:32px'>";

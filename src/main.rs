@@ -353,8 +353,11 @@ fn nearby_text(page: &model::Page, id: usize) -> String {
 fn focus_borders(view: &mut layout::Rendered, seen: &mut HashSet<String>) -> Vec<Hit> {
     const WRAPPERS: usize = 4;
     let mut hits = vec![];
+    // All controls share the same unfocused page. Save their frames
+    // before moving focus so we only restyle once per target.
+    view.clear_focus();
     let page = &view.page;
-    let targets: Vec<usize> = (0..page.els.len())
+    let targets: Vec<_> = (0..page.els.len())
         .filter(|id| page.els[*id].focusable && page.els[*id].shown())
         .filter(|id| {
             let wrappers = page.ancestors(*id).take(WRAPPERS);
@@ -364,10 +367,14 @@ fn focus_borders(view: &mut layout::Rendered, seen: &mut HashSet<String>) -> Vec
                 .collect();
             seen.insert(format!("{} {}", page.viewport.w, names.join(" < ")))
         })
+        .map(|id| {
+            let before: Vec<_> = view.frames(id, WRAPPERS).map(|(_, frame)| frame).collect();
+            (id, before)
+        })
         .collect();
-    for id in targets {
-        let before = view.unfocused(id, WRAPPERS);
-        for ((el, after), before) in view.focused(id, WRAPPERS).into_iter().zip(before) {
+    for (id, before) in targets {
+        view.focus(id);
+        for ((el, after), before) in view.frames(id, WRAPPERS).zip(before) {
             let changed = |after: Option<String>, before: Option<String>| {
                 after.filter(|value| Some(value) != before.as_ref())
             };
