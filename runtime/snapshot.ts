@@ -2,6 +2,7 @@
 // line per rendered state: { id, title, name, source, html, css, status, note }.
 // No browser and no network: requests outside the build directory are refused.
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
+import { Element as DomElement, HTMLInputElement as Input, HTMLSerializer, HTMLTextAreaElement as TextArea, type Node as DomNode } from 'happy-dom';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -183,6 +184,33 @@ async function settle(quiet: number, limit: number) {
 	}
 }
 
+// Use the same serializer as outerHTML, skipping non-content subtrees on
+// the way out. Clone only live controls: reflecting values on the page
+// itself can fire observers and change what the next viewport renders.
+const excluded = new Set(['script', 'style', 'link', 'noscript', 'template']);
+class SnapshotHTML extends HTMLSerializer {
+	override serializeToString(node: DomNode): string {
+		if (node instanceof DomElement) {
+			if (excluded.has(node.localName) || node.parentElement?.localName === 'head' ||
+				node.id === 'storybook-docs' || node.classList.contains('sb-wrapper')) return '';
+			if (node instanceof Input) {
+				const copy = node.cloneNode(false);
+				if (node.type === 'checkbox' || node.type === 'radio') copy.toggleAttribute('checked', node.checked);
+				else copy.setAttribute('value', node.value);
+				return super.serializeToString(copy);
+			}
+			if (node instanceof TextArea) {
+				const copy = node.cloneNode(false);
+				copy.textContent = node.value;
+				return super.serializeToString(copy);
+			}
+		}
+		return super.serializeToString(node);
+	}
+}
+
+const serializer = new SnapshotHTML();
+
 function capture() {
 	const css: { href?: string; text: string }[] = [];
 	for (const node of document.querySelectorAll('style, link[rel~="stylesheet"]')) {
@@ -197,15 +225,7 @@ function capture() {
 			if (file && existsSync(file)) css.push({ href: file.slice(root.length), text: '' });
 		}
 	}
-	for (const field of document.querySelectorAll('input, textarea')) {
-		const input = field as HTMLInputElement;
-		if (field.tagName === 'TEXTAREA') field.textContent = input.value;
-		else if (input.type === 'checkbox' || input.type === 'radio') field.toggleAttribute('checked', input.checked);
-		else field.setAttribute('value', input.value);
-	}
-	const copy = document.documentElement.cloneNode(true) as HTMLElement;
-	for (const node of copy.querySelectorAll('script, style, link, head > *, noscript, template, .sb-wrapper, #storybook-docs')) node.remove();
-	return { html: copy.outerHTML, css };
+	return { html: serializer.serializeToString(document.documentElement as unknown as DomNode), css };
 }
 
 /** Captures the current DOM at every width, resizing the live page in between. */
