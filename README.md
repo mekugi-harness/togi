@@ -38,7 +38,9 @@ inset-mismatch (1)
 1 finding; 2 states rendered, 0 partly, 0 blank, 0 failed
 ```
 
-`--source` only turns class names into file and line. Without it togi names the story file instead.
+`--source` turns class names into file and line. It also merges findings that come from the same line
+and drops those whose markup exists only in a story file, so it can change the count. Without it togi
+names the story file instead.
 
 For an app without Storybook, build it and name the routes to render:
 
@@ -90,7 +92,8 @@ out so you can remove it.
 
 ## Use in CI
 
-The exit status is 0 when nothing is found, 1 when there are findings and 2 when togi itself fails.
+The exit status is 0 when nothing is found and 1 when there are findings. It is 2 when togi itself
+fails, or finds nothing but could not render every state.
 `--report-only` always exits 0 on findings. `--format json` prints the findings and coverage for
 scripts.
 
@@ -114,7 +117,8 @@ the simulated DOM has no layout while JavaScript runs.
 ## Accuracy
 
 Measured in December 2026 on 5 Storybooks and 14 app builds, about 2,000 rendered states. Each of
-the 159 findings was compared with a Chromium rendering of the same state:
+the 159 findings was compared with a Chromium rendering of the same state, using `just shots`. The
+builds are private, so these figures cannot be reproduced from this repository:
 
 | | Findings | False | Debatable |
 | --- | ---: | ---: | ---: |

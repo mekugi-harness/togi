@@ -16,7 +16,7 @@ fn found(body: &str) -> BTreeSet<&'static str> {
     let dir = std::env::temp_dir();
     let mut view = layout::render(&html, &dir, (800, 600), true, &fonts);
     let mut hits = rules::check(&view.page);
-    hits.extend(crate::focus_borders(&mut view, &Default::default()));
+    hits.extend(crate::focus_borders(&mut view, &mut Default::default()));
     hits.iter()
         .filter(|hit| !hit.if_repeated)
         .map(|hit| hit.rule.id())
@@ -184,4 +184,16 @@ fn moves_boxes_by_their_translation() {
     assert_eq!((dialog.rect.x, dialog.rect.y), (300.0, 250.0));
     let text = view.page.els.iter().find_map(|el| el.text_rect).unwrap();
     assert!(dialog.rect.x <= text.x && text.y >= dialog.rect.y);
+}
+
+#[test]
+fn checks_focus_again_where_the_width_changes_it() {
+    let fonts = blitz_dom::FontContext::default();
+    let html = "<style>input:focus{outline:none}@media(max-width:600px){input:focus{outline:2px solid #88f}}</style><input style='width:200px;height:32px'>";
+    let mut focused = Default::default();
+    let found = [1280, 390].map(|width| {
+        let mut view = layout::render(html, &std::env::temp_dir(), (width, 800), true, &fonts);
+        crate::focus_borders(&mut view, &mut focused).len()
+    });
+    assert_eq!(found, [0, 1]);
 }

@@ -1,5 +1,6 @@
 //! Finds where a rendered class list was written.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 pub struct Index {
@@ -41,12 +42,16 @@ impl Index {
     }
 
     /// Whether the class list was written in a story and nowhere else, so the
-    /// element is demo scaffolding and does not ship.
+    /// element is demo scaffolding and does not ship. Components often compose
+    /// their list from parts, so a place using every class may have made it.
     pub fn only_in_stories(&self, class: &str) -> bool {
-        let class = without_scopes(class).join(" ");
-        class.contains(' ')
-            && self.stories.iter().any(|text| text.contains(&class))
-            && !self.files.iter().any(|(_, text)| text.contains(&class))
+        let classes = without_scopes(class);
+        classes.len() > 1
+            && self
+                .stories
+                .iter()
+                .any(|text| text.contains(&classes.join(" ")))
+            && !self.files.iter().any(|(_, text)| composes(text, &classes))
     }
 
     /// The line sharing the longest run of consecutive classes with the element.
@@ -95,10 +100,49 @@ impl Index {
     }
 }
 
+/// Whether a few neighbouring lines name every class.
+fn composes(text: &str, classes: &[&str]) -> bool {
+    const LINES: usize = 8;
+    if !classes.iter().all(|class| text.contains(class)) {
+        return false;
+    }
+    let lines: Vec<HashSet<&str>> = text
+        .lines()
+        .map(|line| {
+            line.split(|c: char| c.is_whitespace() || "\"'`{}<>=,;".contains(c))
+                .collect()
+        })
+        .collect();
+    lines.windows(LINES.min(lines.len())).any(|near| {
+        classes
+            .iter()
+            .all(|class| near.iter().any(|line| line.contains(class)))
+    })
+}
+
 /// Drops the hash classes Svelte adds to scope styles.
 fn without_scopes(class: &str) -> Vec<&str> {
     class
         .split_whitespace()
         .filter(|c| !c.starts_with("svelte-"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_drops_markup_that_no_component_can_produce() {
+        let index = Index {
+            files: vec![(
+                "Card.tsx".into(),
+                "cn('card', outlined && 'bordered')\n.demo\n\n\n\n\n\n\n\n\n<i class='frame'>"
+                    .into(),
+            )],
+            stories: vec!["<div class=\"card bordered\"><div class=\"demo frame\">".into()],
+        };
+        assert!(!index.only_in_stories("card bordered"));
+        assert!(index.only_in_stories("demo frame"));
+    }
 }

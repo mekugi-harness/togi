@@ -12,10 +12,9 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use rayon::prelude::*;
 use rules::{Hit, Rule};
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
 
 /// Finds visual defects in a built web UI without opening a browser.
 #[derive(Parser)]
@@ -130,12 +129,6 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
         .map(|id| Rule::from_id(id).with_context(|| format!("unknown rule {id}")))
         .collect::<Result<_>>()?;
     let dark = args.scheme == "dark";
-    let fonts = blitz_dom::FontContext::default();
-    let merged: Mutex<BTreeMap<Key, Finding>> = Mutex::default();
-    let focus_seen: Mutex<HashSet<String>> = Mutex::default();
-    // Findings from states that could not prove the component repeats.
-    let maybe: Mutex<BTreeMap<Key, Finding>> = Mutex::default();
-    let repeated: Mutex<HashSet<String>> = Mutex::default();
     let mut coverage = report::Coverage::default();
     let states = match &args.replay {
         Some(dir) => snapshot::replay(dir)?,
@@ -145,96 +138,41 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
         bail!("nothing to render in {}", root.display());
     }
     coverage.add(&states);
-    let blank: Mutex<Vec<String>> = Mutex::default();
-    let trace = std::env::var_os("TOGI_DEBUG").is_some();
-    states
-        .par_iter()
-        .filter(|state| !state.html.is_empty())
-        .for_each(|state| {
-            let width = state.width;
-            let start = std::time::Instant::now();
-            let mut view =
-                layout::render(&state.document(), &root, (width, args.height), dark, &fonts);
-            if let Some(dir) = &args.dump {
-                report::dump(dir, state, width, &view.page);
-            }
-            if view.page.is_blank() {
-                blank
-                    .lock()
-                    .unwrap()
-                    .push(format!("{} @{width}px", state.id));
-                return;
-            }
-            let mut hits = rules::check(&view.page);
-            // Overflow that a taller window absorbs comes from a fixed-height
-            // frame, such as a story decorator, not from how the page is built.
-            if hits.iter().any(|hit| hit.rule == Rule::PageScroll) {
-                let size = (width, args.height + 200);
-                let taller = layout::render(&state.document(), &root, size, dark, &fonts).page;
-                let still = rules::check(&taller);
-                hits.retain(|hit| {
-                    hit.rule != Rule::PageScroll
-                        || still
-                            .iter()
-                            .any(|other| other.rule == Rule::PageScroll && other.el == hit.el)
-                });
-            }
-            let laid_out = start.elapsed();
-            hits.extend(focus_borders(&mut view, &focus_seen));
-            if trace {
-                eprintln!(
-                    "{} {} elements, layout {laid_out:?}, focus {:?}",
-                    state.id,
-                    view.page.els.len(),
-                    start.elapsed() - laid_out
-                );
-            }
-            repeated
-                .lock()
-                .unwrap()
-                .extend(rules::repeated_items(&view.page));
-            for hit in hits {
-                if !only.is_empty() && !only.contains(&hit.rule) {
-                    continue;
-                }
-                let el = &view.page.els[hit.el];
-                let key = (hit.rule, el.name());
-                let mut target = if hit.if_repeated { &maybe } else { &merged }
-                    .lock()
-                    .unwrap();
-                target
-                    .entry(key)
-                    .and_modify(|f| f.count += 1)
-                    .or_insert_with(|| Finding {
-                        rule: hit.rule.id().into(),
-                        element: el.name(),
-                        class: el.class.clone(),
-                        message: hit.message,
-                        source: None,
-                        story_file: state.source.clone(),
-                        count: 1,
-                        state: state.id.clone(),
-                        width,
-                        rect: [el.rect.x, el.rect.y, el.rect.w, el.rect.h]
-                            .map(|v| v.round() as i64),
-                        text: nearby_text(&view.page, hit.el),
-                        index: view.page.els[..hit.el]
-                            .iter()
-                            .filter(|el| el.tag != "::pseudo")
-                            .count(),
-                    });
-            }
-        });
-    coverage.blank = blank.into_inner().unwrap();
-    coverage.blank.sort();
-    let mut merged = merged.into_inner().unwrap();
-    let repeated = repeated.into_inner().unwrap();
-    for (key, finding) in maybe.into_inner().unwrap() {
+    let checker = Checker {
+        args,
+        root: &root,
+        dark,
+        only: &only,
+        fonts: blitz_dom::FontContext::default(),
+    };
+    // Stories of one component sit together, so a chunk shares what it has
+    // already focused. Merging in order keeps every run's report the same.
+    let checked: Vec<Checked> = states
+        .par_chunks(12)
+        .flat_map_iter(|chunk| {
+            let mut focused = HashSet::new();
+            chunk
+                .iter()
+                .filter(|state| !state.html.is_empty())
+                .map(|state| checker.state(state, &mut focused))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let mut merged: BTreeMap<Key, Finding> = BTreeMap::new();
+    // Findings from states that could not prove the component repeats.
+    let mut maybe: BTreeMap<Key, Finding> = BTreeMap::new();
+    let mut repeated: HashSet<String> = HashSet::new();
+    for state in checked {
+        coverage.blank.extend(state.blank);
+        repeated.extend(state.repeated);
+        for (rule, unsure, finding) in state.findings {
+            let target = if unsure { &mut maybe } else { &mut merged };
+            add(target, (rule, finding.element.clone()), finding);
+        }
+    }
+    for (key, finding) in maybe {
         if repeated.contains(&key.1) {
-            merged
-                .entry(key)
-                .and_modify(|f| f.count += finding.count)
-                .or_insert(finding);
+            add(&mut merged, key, finding);
         }
     }
     let mut findings: Vec<Finding> = merged.into_values().collect();
@@ -250,11 +188,109 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
         findings = by_source(findings);
     }
     report::print(args, &findings, &coverage, &accepted)?;
-    Ok(if findings.is_empty() || args.report_only {
+    Ok(if args.report_only {
         ExitCode::SUCCESS
-    } else {
+    } else if !findings.is_empty() {
         ExitCode::from(1)
+    } else if !coverage.failed.is_empty() {
+        // Nothing found, but not everything was looked at.
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
     })
+}
+
+fn add(target: &mut BTreeMap<Key, Finding>, key: Key, finding: Finding) {
+    target
+        .entry(key)
+        .and_modify(|seen| seen.count += finding.count)
+        .or_insert(finding);
+}
+
+struct Checker<'a> {
+    args: &'a CheckArgs,
+    root: &'a Path,
+    dark: bool,
+    only: &'a [Rule],
+    fonts: blitz_dom::FontContext,
+}
+
+/// What one state contributes to the report.
+#[derive(Default)]
+struct Checked {
+    blank: Option<String>,
+    repeated: Vec<String>,
+    /// Rule, whether it needs proof that the component repeats, and finding.
+    findings: Vec<(Rule, bool, Finding)>,
+}
+
+impl Checker<'_> {
+    fn state(&self, state: &snapshot::State, focused: &mut HashSet<String>) -> Checked {
+        let (width, height) = (state.width, self.args.height);
+        let render = |height| {
+            layout::render(
+                &state.document(),
+                self.root,
+                (width, height),
+                self.dark,
+                &self.fonts,
+            )
+        };
+        let mut view = render(height);
+        if let Some(dir) = &self.args.dump {
+            report::dump(dir, state, width, &view.page);
+        }
+        if view.page.is_blank() {
+            return Checked {
+                blank: Some(format!("{} @{width}px", state.id)),
+                ..Checked::default()
+            };
+        }
+        let wanted = |rule: Rule| self.only.is_empty() || self.only.contains(&rule);
+        let mut hits = rules::check(&view.page);
+        hits.retain(|hit| wanted(hit.rule));
+        // Overflow that a taller window absorbs comes from a fixed-height
+        // frame, such as a story decorator, not from how the page is built.
+        if hits.iter().any(|hit| hit.rule == Rule::PageScroll) {
+            let still = rules::check(&render(height + 200).page);
+            hits.retain(|hit| {
+                hit.rule != Rule::PageScroll
+                    || still
+                        .iter()
+                        .any(|other| other.rule == Rule::PageScroll && other.el == hit.el)
+            });
+        }
+        if wanted(Rule::FocusBorder) {
+            hits.extend(focus_borders(&mut view, focused));
+        }
+        let page = &view.page;
+        let findings = hits.into_iter().map(|hit| {
+            let el = &page.els[hit.el];
+            let finding = Finding {
+                rule: hit.rule.id().into(),
+                element: el.name(),
+                class: el.class.clone(),
+                message: hit.message,
+                source: None,
+                story_file: state.source.clone(),
+                count: 1,
+                state: state.id.clone(),
+                width,
+                rect: [el.rect.x, el.rect.y, el.rect.w, el.rect.h].map(|v| v.round() as i64),
+                text: nearby_text(page, hit.el),
+                index: page.els[..hit.el]
+                    .iter()
+                    .filter(|el| el.tag != "::pseudo")
+                    .count(),
+            };
+            (hit.rule, hit.if_repeated, finding)
+        });
+        Checked {
+            blank: None,
+            repeated: rules::repeated_items(page),
+            findings: findings.collect(),
+        }
+    }
 }
 
 /// Variants of one component come from one line, so they are one fix.
@@ -285,25 +321,23 @@ fn nearby_text(page: &model::Page, id: usize) -> String {
 }
 
 /// Gives each distinct focusable component focus and compares the paint around
-/// it and its closest wrappers.
-fn focus_borders(view: &mut layout::Rendered, seen: &Mutex<HashSet<String>>) -> Vec<Hit> {
+/// it and its closest wrappers. `seen` skips those already checked in the same
+/// wrappers at the same width.
+fn focus_borders(view: &mut layout::Rendered, seen: &mut HashSet<String>) -> Vec<Hit> {
     const WRAPPERS: usize = 4;
     let mut hits = vec![];
-    let mut names: HashMap<String, usize> = HashMap::new();
-    for (id, el) in view.page.els.iter().enumerate() {
-        if el.focusable && el.shown() {
-            names.entry(el.name()).or_insert(id);
-        }
-    }
-    let mut targets: Vec<usize> = {
-        let mut seen = seen.lock().unwrap();
-        names
-            .into_iter()
-            .filter(|(name, _)| seen.insert(name.clone()))
-            .map(|(_, id)| id)
-            .collect()
-    };
-    targets.sort_unstable();
+    let page = &view.page;
+    let targets: Vec<usize> = (0..page.els.len())
+        .filter(|id| page.els[*id].focusable && page.els[*id].shown())
+        .filter(|id| {
+            let wrappers = page.ancestors(*id).take(WRAPPERS);
+            let names: Vec<String> = std::iter::once(*id)
+                .chain(wrappers)
+                .map(|el| page.els[el].name())
+                .collect();
+            seen.insert(format!("{} {}", page.viewport.w, names.join(" < ")))
+        })
+        .collect();
     for id in targets {
         let before = view.unfocused(id, WRAPPERS);
         for ((el, after), before) in view.focused(id, WRAPPERS).into_iter().zip(before) {

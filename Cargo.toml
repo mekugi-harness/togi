@@ -10,6 +10,7 @@ anyhow = "1.0"
 blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["svg", "woff", "system-fonts", "floats"] }
 blitz-html = { version = "=0.3.0-beta.8", default-features = false }
 color = "0.3"
+data-url = "0.3"
 # Loads fontconfig at run time, so release binaries need no system library to link or start.
 fontique = { version = "0.14", default-features = false, features = ["fontconfig-dlopen"] }
 ignore = "0.4"

@@ -5,7 +5,7 @@ use blitz_dom::{BaseDocument, DocumentConfig, FontContext, Node, NodeData, NodeI
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
-use std::collections::HashMap;
+use data_url::DataUrl;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,50 +37,8 @@ impl NetProvider for BuildFiles {
 }
 
 fn data_url(url: &str) -> Option<Vec<u8>> {
-    let (head, body) = url.strip_prefix("data:")?.split_once(',')?;
-    let body = percent_decode(body);
-    if !head.ends_with(";base64") {
-        return Some(body);
-    }
-    let mut out = Vec::with_capacity(body.len() * 3 / 4);
-    let (mut buffer, mut bits) = (0u32, 0);
-    for byte in body {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => continue,
-        };
-        buffer = (buffer << 6) | u32::from(value);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buffer >> bits) as u8);
-        }
-    }
-    Some(out)
-}
-
-fn percent_decode(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%').then(|| text.get(i + 1..i + 3)).flatten();
-        match hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-            Some(value) => {
-                out.push(value);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    out
+    let (body, _) = DataUrl::process(url).ok()?.decode_to_vec().ok()?;
+    Some(body)
 }
 
 pub struct Rendered {
@@ -353,7 +311,6 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
         Rgba([1.0; 4])
     };
     let mut stack = vec![(doc.root_element().id, None::<usize>)];
-    let mut index: HashMap<NodeId, usize> = HashMap::new();
     // How far transforms move each element from where layout put it.
     let mut shifts: Vec<(f64, f64)> = vec![];
     while let Some((id, parent)) = stack.pop() {
@@ -432,7 +389,6 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
         });
         shifts.push(shift);
         nodes.push(id);
-        index.insert(id, at);
         if let Some(parent) = parent {
             els[parent].children.push(at);
         }

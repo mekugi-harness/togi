@@ -23,7 +23,8 @@ const first = job.entries[0]!;
 // Prerendered builds have a file per route; single-page apps only have index.html.
 const route = first.id.replace(/^\/|\/$/g, '');
 const candidates = job.mode === 'storybook' ? ['iframe.html'] : [`${route}.html`, `${route}/index.html`, 'index.html'];
-const page = readFileSync(join(root, candidates.find((name) => existsSync(join(root, name)))!), 'utf8');
+const pageName = candidates.find((name) => existsSync(join(root, name)))!;
+const page = readFileSync(join(root, pageName), 'utf8');
 const ORIGIN = 'http://togi.invalid';
 const refuse = (window: any) => new window.Response('', { status: 503, statusText: 'togi: network access is disabled' });
 // happy-dom swaps in only some of the stream classes, and halves of two
@@ -51,10 +52,14 @@ GlobalRegistrator.register({
 
 Object.assign(globalThis, streams);
 
+// A relative URL starts from the page's own file. Single-page apps serve that
+// file for every route, so the site root is tried as well.
 const fileFor = (url: string) => {
-	const path = decodeURIComponent(new URL(url, ORIGIN + '/').pathname);
-	const file = resolve(root, '.' + path);
-	return file.startsWith(root + '/') && existsSync(file) && statSync(file).isFile() ? file : null;
+	for (const base of [`${ORIGIN}/${pageName}`, `${ORIGIN}/`]) {
+		const file = resolve(root, '.' + decodeURIComponent(new URL(url, base).pathname));
+		if (file.startsWith(root + '/') && existsSync(file) && statSync(file).isFile()) return file;
+	}
+	return null;
 };
 // Chunks import each other from the site root, which is the build directory here.
 Bun.plugin({
@@ -96,16 +101,22 @@ const pen: any = new Proxy(function () {}, {
 });
 HTMLCanvasElement.prototype.getContext = (() => pen) as never;
 HTMLCanvasElement.prototype.toDataURL = () => 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+// Fonts load during layout, long after scripts ran, so report them as ready.
+if (!document.fonts) {
+	const fonts = Object.assign(new EventTarget(), { status: 'loaded', load: async () => [], check: () => true, add: () => {}, delete: () => false, forEach: () => {} });
+	Object.defineProperty(document, 'fonts', { value: Object.assign(fonts, { ready: Promise.resolve(fonts) }) });
+}
 
 const parsed = new DOMParser().parseFromString(page, 'text/html');
 for (const { name, value } of [...parsed.documentElement.attributes]) document.documentElement.setAttribute(name, value);
 for (const { name, value } of [...parsed.body.attributes]) document.body.setAttribute(name, value);
-const scripts = [...parsed.querySelectorAll('script')];
+const isModule = (script: Element) => script.getAttribute('type') === 'module';
+const isClassic = (script: Element) => ['', 'text/javascript'].includes(script.getAttribute('type') ?? '');
+// Data blocks such as JSON stay in the page, because apps read them on start.
+const scripts = [...parsed.querySelectorAll('script')].filter((script) => isModule(script) || isClassic(script));
 for (const script of scripts) script.remove();
 document.head.innerHTML = parsed.head.innerHTML;
 document.body.innerHTML = parsed.body.innerHTML;
-const isModule = (script: Element) => script.getAttribute('type') === 'module';
-const isClassic = (script: Element) => ['', 'text/javascript'].includes(script.getAttribute('type') ?? '');
 const problems: string[] = [];
 
 /** Runs a classic script in the global scope, where its `var`s belong. */
@@ -244,7 +255,15 @@ if (job.mode === 'app') {
 		reason = '';
 		const done = new Promise<string>((ok) => (finish = ok));
 		if (index > 0) channel?.emit('setCurrentStory', { storyId: entry.id, viewMode: 'story' });
+		// The first story can finish before the listeners above exist.
+		const ended = setInterval(() => {
+			const render = w.__STORYBOOK_PREVIEW__?.currentRender;
+			if (render?.id !== entry.id) return;
+			if (render.phase === 'finished') finish('rendered');
+			if (render.phase === 'errored') finish('play-failed');
+		}, 250);
 		const status = channel ? await within(done, job.timeoutMs, 'timeout') : 'failed';
+		clearInterval(ended);
 		// Storybook reports the render before it swaps its placeholder for the story.
 		for (let i = 0; i < 100 && document.body.classList.contains('sb-show-preparing-story'); i++) await sleep(20);
 		await settle(80, 600);

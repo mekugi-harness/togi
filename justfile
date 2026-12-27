@@ -23,9 +23,9 @@ check: bundle-check
 # Compare layout with Chromium for a `togi check --dump` directory. Run where Playwright is installed.
 [no-cd]
 fidelity dump build:
-    bun {{justfile_directory()}}/tools/fidelity.ts {{dump}} {{build}}
+    bun {{quote(justfile_directory() / 'tools/fidelity.ts')}} {{quote(dump)}} {{quote(build)}}
 
 # Outline every finding of a JSON report in Chromium, as contact sheets for judging them
 [no-cd]
 shots findings dump build out:
-    bun {{justfile_directory()}}/tools/shots.ts {{findings}} {{dump}} {{build}} {{out}}
+    bun {{quote(justfile_directory() / 'tools/shots.ts')}} {{quote(findings)}} {{quote(dump)}} {{quote(build)}} {{quote(out)}}

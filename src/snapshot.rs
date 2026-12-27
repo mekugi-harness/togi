@@ -6,13 +6,18 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const RUNTIME: &str = include_str!("../runtime/dist/snapshot.js");
 /// Bun starts and loads the bundle once per worker, so avoid tiny batches.
 const BATCH: usize = 12;
+/// How long a worker may take before it counts as stuck, for example in an
+/// endless loop. Far above what a loaded machine needs.
+const STARTUP: Duration = Duration::from_secs(60);
+const PER_STORY: Duration = Duration::from_secs(15);
 /// Each worker holds a whole app in memory, so leave room on small machines.
 const MAX_WORKERS: usize = 10;
 
@@ -126,7 +131,10 @@ pub fn take(root: &Path, args: &CheckArgs, dark: bool) -> Result<Vec<State>> {
                     "root": root, "mode": if storybook { "storybook" } else { "app" }, "entries": entries,
                     "widths": args.widths, "height": args.height, "dark": dark, "timeoutMs": 5000,
                 });
-                run_batch(&script, &job.to_string())
+                let limit = STARTUP + PER_STORY * entries.len() as u32;
+                let (mut states, trouble) = run_batch(&script, &job.to_string(), limit)?;
+                states.extend(missing(entries, &args.widths, &states, &trouble));
+                Ok(states)
             })
             .collect()
         });
@@ -155,7 +163,32 @@ pub fn take(root: &Path, args: &CheckArgs, dark: bool) -> Result<Vec<State>> {
     Ok(states)
 }
 
-fn run_batch(script: &Path, job: &str) -> Result<Vec<State>> {
+/// States the worker never delivered, so a crash is not mistaken for a pass.
+fn missing(
+    entries: &[serde_json::Value],
+    widths: &[u32],
+    states: &[State],
+    trouble: &str,
+) -> Vec<State> {
+    let id = |entry: &serde_json::Value| entry["id"].as_str().unwrap_or_default().to_string();
+    entries
+        .iter()
+        .flat_map(|entry| widths.iter().map(move |width| (id(entry), *width)))
+        .filter(|(id, width)| !states.iter().any(|s| s.id == *id && s.width == *width))
+        .map(|(id, width)| State {
+            id,
+            source: String::new(),
+            status: "failed".into(),
+            note: format!("@{width}px: {trouble}"),
+            html: String::new(),
+            width,
+            css: vec![],
+        })
+        .collect()
+}
+
+/// Runs one worker. Returns what it rendered and how it ended.
+fn run_batch(script: &Path, job: &str, limit: Duration) -> Result<(Vec<State>, String)> {
     let mut child = Command::new("bun")
         .arg(script)
         .stdin(Stdio::piped())
@@ -163,14 +196,74 @@ fn run_batch(script: &Path, job: &str) -> Result<Vec<State>> {
         .stderr(Stdio::inherit())
         .spawn()
         .context("cannot start bun; install it from https://bun.sh")?;
-    child
+    // A worker that dies early closes its input; its exit status says why.
+    let _ = child
         .stdin
         .take()
         .expect("piped stdin")
-        .write_all(job.as_bytes())?;
-    let output = child.wait_with_output()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines()
-        .map(|line| serde_json::from_str(line).context("unreadable snapshot"))
-        .collect()
+        .write_all(job.as_bytes());
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let reader = std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let deadline = Instant::now() + limit;
+    let trouble = loop {
+        if let Some(status) = child.try_wait()? {
+            break format!("the page's process ended early ({status})");
+        }
+        if Instant::now() > deadline {
+            child.kill()?;
+            child.wait()?;
+            break format!("the page did not finish within {}s", limit.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let bytes = reader.join().expect("reading does not panic");
+    // A killed worker can leave its last line cut short.
+    let states = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    Ok((states, trouble))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(script: &str, limit: Duration) -> (Vec<State>, Vec<State>) {
+        let file = std::env::temp_dir().join(format!(
+            "togi-test-{}-{}.js",
+            std::process::id(),
+            limit.as_millis()
+        ));
+        std::fs::write(&file, script).unwrap();
+        let (states, trouble) = run_batch(&file, "{}", limit).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        let entries = [
+            serde_json::json!({"id": "/ok"}),
+            serde_json::json!({"id": "/broken"}),
+        ];
+        let lost = missing(&entries, &[1280], &states, &trouble);
+        (states, lost)
+    }
+
+    const OK: &str = r#"console.log(JSON.stringify({id:"/ok",source:"",status:"rendered",note:"",html:"<p>",width:1280,css:[]}));"#;
+
+    #[test]
+    fn reports_states_lost_to_a_crash_or_an_endless_loop() {
+        for (end, limit, says) in [
+            ("process.exit(3)", 20_000, "ended early"),
+            ("await 0; for (;;) {}", 3_000, "did not finish"),
+        ] {
+            let (states, lost) = run(&format!("{OK}{end}"), Duration::from_millis(limit));
+            assert_eq!(states.len(), 1);
+            assert_eq!(lost.len(), 1);
+            assert_eq!(lost[0].id, "/broken");
+            assert_eq!(lost[0].status, "failed");
+            assert!(lost[0].note.contains(says), "{}", lost[0].note);
+        }
+    }
 }
