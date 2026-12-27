@@ -5,11 +5,81 @@ use blitz_dom::{BaseDocument, DocumentConfig, FontContext, Node, NodeData, NodeI
 use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use blitz_traits::shell::{ColorScheme, Viewport};
+use cssparser::{Parser, Token};
 use data_url::DataUrl;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const ORIGIN: &str = "http://togi.invalid/";
+
+// Blitz 0.3.0-beta.8 always returns false for :focus-visible. Togi only
+// moves focus by keyboard, so match it as :focus with the same specificity.
+// Tokenize to leave escaped utility names, strings, URLs and comments alone.
+fn keyboard_css(css: &str) -> Cow<'_, str> {
+    if !css.contains(":focus-visible") {
+        return Cow::Borrowed(css);
+    }
+    fn visit(input: &mut Parser<'_>, edits: &mut Vec<std::ops::Range<usize>>) {
+        let mut colon = None;
+        while let Ok(token) = input.next_including_whitespace_and_comments() {
+            match token {
+                Token::Colon => {
+                    colon = Some(input.position().byte_index());
+                    continue;
+                }
+                Token::Ident(name)
+                    if let Some(start) = colon
+                        && name.eq_ignore_ascii_case("focus-visible") =>
+                {
+                    edits.push(start..input.position().byte_index());
+                }
+                Token::CurlyBracketBlock | Token::ParenthesisBlock | Token::Function(_) => {
+                    let _ = input.parse_nested_block::<_, _, ()>(|nested| {
+                        visit(nested, edits);
+                        Ok(())
+                    });
+                }
+                _ => {}
+            }
+            colon = None;
+        }
+    }
+    let mut edits = vec![];
+    visit(&mut Parser::new(css), &mut edits);
+    if edits.is_empty() {
+        return Cow::Borrowed(css);
+    }
+    let mut output = String::with_capacity(css.len());
+    let mut start = 0;
+    for edit in edits {
+        output.push_str(&css[start..edit.start]);
+        output.push_str("focus");
+        start = edit.end;
+    }
+    output.push_str(&css[start..]);
+    Cow::Owned(output)
+}
+
+// Snapshot and replay documents wrap inline sheets in literal style tags.
+fn keyboard_html(html: &str) -> Cow<'_, str> {
+    if !html.contains(":focus-visible") {
+        return Cow::Borrowed(html);
+    }
+    let mut output = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some((head, after)) = rest.split_once("<style>")
+        && let Some((css, tail)) = after.split_once("</style>")
+    {
+        output.push_str(head);
+        output.push_str("<style>");
+        output.push_str(&keyboard_css(css));
+        output.push_str("</style>");
+        rest = tail;
+    }
+    output.push_str(rest);
+    Cow::Owned(output)
+}
 
 /// Serves stylesheets, fonts and images from the build directory only.
 struct BuildFiles(PathBuf);
@@ -29,6 +99,14 @@ impl NetProvider for BuildFiles {
             .is_ok_and(|path| path.starts_with(&self.0));
         match std::fs::read(&path) {
             Ok(bytes) if inside && url.starts_with(ORIGIN) => {
+                let bytes = if request.url.path().ends_with(".css")
+                    && let Ok(css) = std::str::from_utf8(&bytes)
+                    && let Cow::Owned(adapted) = keyboard_css(css)
+                {
+                    adapted.into_bytes()
+                } else {
+                    bytes
+                };
                 handler.bytes(url, Bytes::from(bytes))
             }
             _ => handler.error(url, "outside the build directory".into()),
@@ -63,7 +141,7 @@ pub fn render(
     // Blitz leaves `:has()` off, but shipped stylesheets rely on it.
     stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
     let mut doc = HtmlDocument::from_html(
-        html,
+        &keyboard_html(html),
         DocumentConfig {
             viewport: Some(Viewport::new(size.0, size.1, 1.0, scheme)),
             base_url: Some(ORIGIN.into()),
@@ -81,11 +159,15 @@ pub fn render(
 }
 
 impl Rendered {
-    pub fn clear_focus(&mut self) {
+    pub fn prepare_keyboard_focus(&mut self) {
         if self.doc.get_focussed_node_id().is_some() {
             self.doc.clear_focus();
-            self.doc.resolve_at_frame_time();
         }
+        // A captured story may omit the app shell's keyboard listener.
+        let root = self.doc.root_element().id;
+        let key = blitz_dom::QualName::new(None, Default::default(), "data-keyboard-focus".into());
+        self.doc.mutate().set_attribute(root, key, "");
+        self.doc.resolve_at_frame_time();
     }
 
     pub fn focus(&mut self, id: usize) {

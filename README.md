@@ -145,6 +145,9 @@ to 97% of the elements sampled from each Storybook.
   need a person.
 - JavaScript that positions elements by measuring them, as popovers, virtual lists and charts do,
   receives zeros. Their contents are checked but their position may be wrong.
+- Focus checks model keyboard navigation. They match `:focus-visible` as
+  `:focus` and enable `data-keyboard-focus` on the root while probing
+  controls. Custom keyboard handlers and focus traps do not run.
 - Scaling and rotation are ignored. Hover and other pointer states are not visited.
 - A build is code: togi executes its JavaScript in Bun with your user's permissions. Requests made
   by the page are refused, but this is not a sandbox. Only check builds you trust.

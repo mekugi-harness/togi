@@ -43,7 +43,10 @@ await Promise.all(
 					const el = all[index] as HTMLElement;
 					if (!el) return null;
 					el.scrollIntoView({ block: 'center' });
-					if (rule === 'focus-border') el.focus();
+					if (rule === 'focus-border') {
+						document.documentElement.toggleAttribute('data-keyboard-focus', true);
+						el.focus();
+					}
 					const r = el.getBoundingClientRect();
 					// Corner ticks mark the element without covering its edges.
 					const mark = document.createElement('div');

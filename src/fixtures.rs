@@ -217,6 +217,38 @@ fn moves_boxes_by_their_translation() {
 }
 
 #[test]
+fn keyboard_focus_respects_modality_and_the_cascade() {
+    let checker = checker(&[Rule::FocusBorder, Rule::BorderStack]);
+    let css = r#"<style>
+        .popup { background:#333; padding:16px; box-shadow:0 8px 20px #0008 }
+        input { outline:1px none #aaa }
+        :root[data-keyboard-focus] input:focus-visible { outline-style:solid }
+        .popup input.clean:focus-visible { outline:none; background:#444 }
+    </style>"#;
+    let bad = format!("{css}<div class=popup style='border:1px solid #aaa'><input></div>");
+    let hits = findings(&checker, &bad);
+    assert!(hits.iter().any(|hit| hit.rule == "border-stack"));
+    assert!(hits.iter().any(|hit| hit.rule == "focus-border"));
+    let good = format!("{css}<div class=popup><input class=clean></div>");
+    assert!(findings(&checker, &good).is_empty());
+}
+
+#[test]
+fn keyboard_focus_preserves_escaped_classes_and_excludes_pointer_styles() {
+    let checker = checker(&[Rule::FocusBorder]);
+    let body = r#"<style>
+        input { outline:none }
+        input:focus:not(:focus-visible) { outline:2px solid red }
+        @media (min-width:600px) {
+            .field\:focus-visible:is(:focus-visible) { outline:1px solid blue }
+        }
+    </style><input class="pointer"><input class="field:focus-visible">"#;
+    let hits = findings(&checker, body);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].element, "input.field:focus-visible");
+}
+
+#[test]
 fn compares_sibling_controls_to_the_same_unfocused_wrapper() {
     let hits = findings(
         &checker(&[Rule::FocusBorder]),

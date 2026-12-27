@@ -353,11 +353,8 @@ fn nearby_text(page: &model::Page, id: usize) -> String {
 fn focus_borders(view: &mut layout::Rendered, seen: &mut HashSet<String>) -> Vec<Hit> {
     const WRAPPERS: usize = 4;
     let mut hits = vec![];
-    // All controls share the same unfocused page. Save their frames
-    // before moving focus so we only restyle once per target.
-    view.clear_focus();
     let page = &view.page;
-    let targets: Vec<_> = (0..page.els.len())
+    let ids: Vec<_> = (0..page.els.len())
         .filter(|id| page.els[*id].focusable && page.els[*id].shown())
         .filter(|id| {
             let wrappers = page.ancestors(*id).take(WRAPPERS);
@@ -367,6 +364,15 @@ fn focus_borders(view: &mut layout::Rendered, seen: &mut HashSet<String>) -> Vec
                 .collect();
             seen.insert(format!("{} {}", page.viewport.w, names.join(" < ")))
         })
+        .collect();
+    if ids.is_empty() {
+        return hits;
+    }
+    // All controls share the same unfocused page. Save their frames
+    // before moving focus so we only restyle once per target.
+    view.prepare_keyboard_focus();
+    let targets: Vec<_> = ids
+        .into_iter()
         .map(|id| {
             let before: Vec<_> = view.frames(id, WRAPPERS).map(|(_, frame)| frame).collect();
             (id, before)
