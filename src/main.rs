@@ -309,15 +309,22 @@ fn by_source(findings: Vec<Finding>) -> Vec<Finding> {
 }
 
 fn nearby_text(page: &model::Page, id: usize) -> String {
-    let (mut stack, mut words) = (vec![id], vec![]);
+    const LENGTH: usize = 80;
+    let (mut stack, mut text) = (vec![id], String::new());
     while let Some(at) = stack.pop() {
         let el = &page.els[at];
         if !el.text.is_empty() {
-            words.push(el.text.clone());
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&el.text);
+            if text.len() >= LENGTH * 4 {
+                break;
+            }
         }
         stack.extend(el.children.iter().rev());
     }
-    words.join(" ").chars().take(80).collect()
+    text.chars().take(LENGTH).collect()
 }
 
 /// Gives each distinct focusable component focus and compares the paint around

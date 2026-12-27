@@ -93,14 +93,17 @@ out so you can remove it.
 ## Use in CI
 
 The exit status is 0 when nothing is found and 1 when there are findings. It is 2 when togi itself
-fails, or finds nothing but could not render every state.
-`--report-only` always exits 0 on findings. `--format json` prints the findings and coverage for
-scripts.
+fails, or finds nothing but could not render a state at all. States that were `partly` rendered or
+`blank` do not change the exit status. `--report-only` exits 0 for findings and unrendered states
+alike. `--format json` prints the findings and coverage for scripts.
 
-Read the coverage line as well as the findings. `partly` means that a script or a story's scripted
-interaction did not finish, and `blank` means that nothing was painted, so nothing was checked.
-Story tests that measure the page, for example through `getBoundingClientRect`, end up as `partly`:
-the simulated DOM has no layout while JavaScript runs.
+So read the coverage line as well as the findings. `partly` means that a script or a story's scripted
+interaction failed or did not finish, and `blank` means that nothing was painted, so nothing was
+checked. Story tests that measure the page, for example through `getBoundingClientRect`, often end up
+as `partly`: the simulated DOM has no layout while JavaScript runs, so they read zero.
+
+An app is checked once its page has stopped changing for a moment. On a very busy machine a slow page
+can be checked too early, so avoid running togi next to other heavy jobs.
 
 ## Options
 

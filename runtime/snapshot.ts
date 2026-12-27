@@ -118,12 +118,16 @@ for (const script of scripts) script.remove();
 document.head.innerHTML = parsed.head.innerHTML;
 document.body.innerHTML = parsed.body.innerHTML;
 const problems: string[] = [];
+/** A script missing from the build is a gap; one on another host is expected. */
+const missing = (src: string) => {
+	if (!/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(src)) problems.push(`${src} is not in the build`);
+};
 
 /** Runs a classic script in the global scope, where its `var`s belong. */
 function runClassic(script: Element) {
 	const src = script.getAttribute('src');
 	const file = src && fileFor(src);
-	if (src && !file) return;
+	if (src && !file) return missing(src);
 	// Bundler runtimes find their own chunk through the running script element.
 	const running = document.createElement('script');
 	if (src) running.setAttribute('src', src);
@@ -131,7 +135,7 @@ function runClassic(script: Element) {
 	try {
 		(0, eval)(file ? readFileSync(file, 'utf8') : script.textContent!);
 	} catch (error) {
-		if (src) problems.push(String(error));
+		problems.push(String(error));
 	} finally {
 		Object.defineProperty(document, 'currentScript', { value: null, configurable: true });
 	}
@@ -143,7 +147,9 @@ async function runModule(script: Element, index: number) {
 	if (src) {
 		const file = fileFor(src);
 		// Storybook's mocker replaces module loading, which Bun already handles.
-		if (file && !src.includes('mocker-entry')) await import(pathToFileURL(file).href);
+		if (src.includes('mocker-entry')) return;
+		if (!file) return missing(src);
+		await import(pathToFileURL(file).href);
 		return;
 	}
 	const code = script.textContent!.replace(/(\bfrom\s*|\bimport\s*\(?\s*)(["'])([^"']+)\2/g, (all, head, _, path) => {
@@ -225,7 +231,8 @@ for (const [index, script] of scripts.filter(later).entries()) {
 		continue;
 	}
 	try {
-		await within(runModule(script, index), 20000, undefined);
+		const ended = await within(runModule(script, index).then(() => true), 20000, false);
+		if (!ended) problems.push(`${script.getAttribute('src') ?? 'an inline module'} was still loading after 20s`);
 	} catch (error) {
 		problems.push(String(error));
 	}
@@ -267,7 +274,7 @@ if (job.mode === 'app') {
 		// Storybook reports the render before it swaps its placeholder for the story.
 		for (let i = 0; i < 100 && document.body.classList.contains('sb-show-preparing-story'); i++) await sleep(20);
 		await settle(80, 600);
-		await emitAll({ ...blank(entry), status, note: reason || (status === 'failed' ? (document.querySelector('#error-message')?.textContent ?? '').slice(0, 300) : '') });
+		await emitAll({ ...blank(entry), status, note: reason || (status === 'failed' ? (document.querySelector('#error-message')?.textContent || problems[0] || '').slice(0, 300) : '') });
 	}
 }
 process.exit(0);

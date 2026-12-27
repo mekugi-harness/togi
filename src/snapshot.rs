@@ -49,10 +49,9 @@ impl State {
         }
         // Transitions would otherwise freeze on their first frame.
         head.push_str("<style>*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important;animation-fill-mode:both!important}</style>");
-        format!(
-            "<!doctype html>{}",
-            self.html.replacen("<head>", &format!("<head>{head}"), 1)
-        )
+        // Scripts put attributes on `<head>`, so only its end tag is fixed text.
+        head.push_str("</head>");
+        format!("<!doctype html>{}", self.html.replacen("</head>", &head, 1))
     }
 }
 
@@ -251,6 +250,23 @@ mod tests {
     }
 
     const OK: &str = r#"console.log(JSON.stringify({id:"/ok",source:"",status:"rendered",note:"",html:"<p>",width:1280,css:[]}));"#;
+
+    #[test]
+    fn keeps_styles_when_the_head_has_attributes() {
+        let state = State {
+            id: "/".into(),
+            source: String::new(),
+            status: "rendered".into(),
+            note: String::new(),
+            html: r#"<html><head data-theme="dark"></head><body></body></html>"#.into(),
+            width: 1280,
+            css: vec![Sheet {
+                href: None,
+                text: "p{color:red}".into(),
+            }],
+        };
+        assert!(state.document().contains("<style>p{color:red}</style>"));
+    }
 
     #[test]
     fn reports_states_lost_to_a_crash_or_an_endless_loop() {
