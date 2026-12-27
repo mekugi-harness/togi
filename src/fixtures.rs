@@ -1,13 +1,12 @@
 //! Every rule against small pages laid out through the real pipeline: one that
 //! must be reported and near misses that must stay silent.
 
+use crate::Checker;
 use crate::layout;
 use crate::rules::{RULES, Rule};
-use crate::{Checker, Cli, Command};
-use clap::Parser;
 use std::collections::BTreeSet;
 
-fn found(checker: &Checker<'_>, body: &str) -> BTreeSet<String> {
+fn findings(checker: &Checker<'_>, body: &str) -> Vec<crate::Finding> {
     let html = format!(
         "<!doctype html><html><head><style>
         *{{box-sizing:border-box;margin:0;padding:0}} body{{background:#0a0a0a;color:#eee;font:14px sans-serif}}
@@ -21,9 +20,6 @@ fn found(checker: &Checker<'_>, body: &str) -> BTreeSet<String> {
     .unwrap();
     let checked = checker.state(&state, &mut Default::default());
     crate::merge(vec![checked], &mut Default::default())
-        .into_iter()
-        .map(|finding| finding.rule)
-        .collect()
 }
 
 struct Case {
@@ -155,27 +151,43 @@ fn every_rule_has_a_case() {
     assert_eq!(covered, RULES.iter().map(|rule| rule.id()).collect());
 }
 
+fn checker(only: &[Rule]) -> Checker<'_> {
+    Checker {
+        height: 600,
+        dump: None,
+        root: std::path::Path::new("."),
+        dark: true,
+        only,
+        fonts: blitz_dom::FontContext::default(),
+    }
+}
+
+#[test]
+fn overlap_keeps_the_first_dom_example_when_boxes_move() {
+    let checker = checker(&[Rule::TextOverlap]);
+    let hits = findings(
+        &checker,
+        "<style>p{line-height:20px}</style>
+         <p style='position:relative;top:21px'>First</p>
+         <p>Second</p><p style='margin-top:-16px'>Third</p>",
+    );
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].count, 3);
+    assert_eq!(hits[0].text, "Second");
+}
+
 #[test]
 fn reports_defects_and_ignores_near_misses() {
-    let Command::Check(args) = Cli::parse_from(["togi", "check", ".", "--height", "600"]).command
-    else {
-        unreachable!()
-    };
-    let checker = Checker {
-        args: &args,
-        root: &args.build,
-        dark: true,
-        only: &[],
-        fonts: blitz_dom::FontContext::default(),
-    };
+    let checker = checker(&[]);
     let mut wrong = vec![];
     for case in CASES {
         let id = case.rule.id();
-        if !found(&checker, case.bad).contains(id) {
+        let found = |body| findings(&checker, body).iter().any(|hit| hit.rule == id);
+        if !found(case.bad) {
             wrong.push(format!("{id} missed: {}", case.bad));
         }
         for good in case.good {
-            if found(&checker, good).contains(id) {
+            if found(good) {
                 wrong.push(format!("{id} false positive: {good}"));
             }
         }

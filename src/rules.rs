@@ -801,7 +801,6 @@ fn text_fit(page: &Page, id: usize, hits: &mut Vec<Hit>) {
 }
 
 fn text_overlap(page: &Page, hits: &mut Vec<Hit>) {
-    let layer = |id: usize| page.layer(id);
     let clipped = |id: usize| {
         std::iter::once(id)
             .chain(page.ancestors(id))
@@ -810,33 +809,48 @@ fn text_overlap(page: &Page, hits: &mut Vec<Hit>) {
                 rect.intersect(page.els[a].rect)
             })
     };
-    let texts: Vec<(usize, Rect, Option<usize>)> = (0..page.els.len())
+    let mut texts: Vec<(usize, Rect, Option<usize>)> = (0..page.els.len())
         .filter(|id| {
             page.els[*id].shown() && !page.els[*id].text.is_empty() && !page.els[*id].aria_hidden
         })
-        .filter_map(|id| Some((id, clipped(id)?, layer(id))))
+        .filter_map(|id| Some((id, clipped(id)?, page.layer(id))))
         .collect();
-    for (i, (a, first, layer_a)) in texts.iter().enumerate() {
-        for (b, second, layer_b) in &texts[i + 1..] {
-            if layer_a != layer_b || page.ancestors(*b).any(|x| x == *a) {
+    // Only compare boxes whose vertical spans meet. Paint order can
+    // differ from DOM order, which determines blame and the first example.
+    texts.sort_unstable_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let mut overlaps = vec![];
+    for (i, &(a, first, layer_a)) in texts.iter().enumerate() {
+        for &(b, second, layer_b) in &texts[i + 1..] {
+            if second.y >= first.bottom() {
+                break;
+            }
+            if layer_a != layer_b {
                 continue;
             }
-            let Some(shared) = first.intersect(*second) else {
+            let Some(shared) = first.intersect(second) else {
                 continue;
             };
-            if shared.w >= 4.0 && shared.h >= 0.5 * first.h.min(second.h) {
-                hits.push(Hit::new(
-                    Rule::TextOverlap,
-                    *b,
-                    format!(
-                        "text overlaps `{}` by {}x{}px",
-                        page.els[*a].name(),
-                        round(shared.w),
-                        round(shared.h)
-                    ),
-                ));
+            let (earlier, later) = (a.min(b), a.max(b));
+            if shared.w >= 4.0
+                && shared.h >= 0.5 * first.h.min(second.h)
+                && !page.ancestors(later).any(|x| x == earlier)
+            {
+                overlaps.push((earlier, later, shared));
             }
         }
+    }
+    overlaps.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    for (a, b, shared) in overlaps {
+        hits.push(Hit::new(
+            Rule::TextOverlap,
+            b,
+            format!(
+                "text overlaps `{}` by {}x{}px",
+                page.els[a].name(),
+                round(shared.w),
+                round(shared.h)
+            ),
+        ));
     }
 }
 

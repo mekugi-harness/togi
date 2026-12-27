@@ -139,7 +139,8 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
     }
     coverage.add(&states);
     let checker = Checker {
-        args,
+        height: args.height,
+        dump: args.dump.as_deref(),
         root: &root,
         dark,
         only: &only,
@@ -212,7 +213,8 @@ fn add(target: &mut BTreeMap<Key, Finding>, key: Key, finding: Finding) {
 }
 
 struct Checker<'a> {
-    args: &'a CheckArgs,
+    height: u32,
+    dump: Option<&'a Path>,
     root: &'a Path,
     dark: bool,
     only: &'a [Rule],
@@ -230,7 +232,7 @@ struct Checked {
 
 impl Checker<'_> {
     fn state(&self, state: &snapshot::State, focused: &mut HashSet<String>) -> Checked {
-        let (width, height) = (state.width, self.args.height);
+        let (width, height) = (state.width, self.height);
         let document = state.document();
         let render = |height| {
             layout::render(
@@ -242,7 +244,7 @@ impl Checker<'_> {
             )
         };
         let mut view = render(height);
-        if let Some(dir) = &self.args.dump {
+        if let Some(dir) = self.dump {
             report::dump(dir, state, &document, &view.page);
         }
         if view.page.is_blank() {
