@@ -153,11 +153,7 @@ fn rule_line(el: &El) -> Option<Side> {
 pub fn repeated_items(page: &Page) -> Vec<String> {
     (0..page.els.len())
         .filter(|id| page.els[*id].shown() && rule_line(&page.els[*id]).is_some())
-        .filter(|id| {
-            page.siblings(*id)
-                .iter()
-                .any(|s| s != id && page.alike(*s, *id))
-        })
+        .filter(|id| page.siblings(*id).any(|s| s != *id && page.alike(s, *id)))
         .map(|id| page.els[id].name())
         .collect()
 }
@@ -172,25 +168,19 @@ fn stray_divider(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         return;
     }
     let Some(side) = rule_line(el) else { return };
-    let siblings = page.siblings(id);
-    let Some(at) = siblings.iter().position(|s| *s == id) else {
+    if el.parent.is_none() || !el.paints_in_flow() {
         return;
-    };
-    let repeated = siblings
-        .iter()
-        .any(|s| *s != id && page.alike(*s, id) && rule_line(&page.els[*s]) == Some(side));
-    let neighbour = if side == Side::Top {
-        at.checked_sub(1).map(|i| siblings[i])
-    } else {
-        siblings.get(at + 1).copied()
-    };
+    }
+    let neighbour = page.neighbour(id, side);
     // A rule under a heading or header is a deliberate section rule.
     let titled = |n: usize| {
         let el = &page.els[n];
         el.tag == "header"
             || el.tag == "legend"
             || is_heading(el)
-            || matches!(page.flow_children(n).as_slice(), [only] if is_heading(&page.els[*only]))
+            || page
+                .only_flow_child(n)
+                .is_some_and(|only| is_heading(&page.els[only]))
     };
     // Items of one list need not share a shape to be separated by a line.
     let same_list = |n: usize| el.tag == "li" && page.els[n].tag == "li";
@@ -217,7 +207,9 @@ fn stray_divider(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         id,
         format!("item divider drawn {place}"),
     );
-    hit.if_repeated = !repeated;
+    hit.if_repeated = !page
+        .siblings(id)
+        .any(|s| s != id && page.alike(s, id) && rule_line(&page.els[s]) == Some(side));
     hits.push(hit);
 }
 
@@ -360,7 +352,7 @@ fn marks_selection(page: &Page, id: usize) -> bool {
     let [r, g, b, _] = line(el).0;
     let vivid = r.max(g).max(b) - r.min(g).min(b) > 0.25;
     vivid
-        && page.siblings(id).into_iter().any(|s| {
+        && page.siblings(id).any(|s| {
             let other = &page.els[s];
             other.tag == el.tag
                 && (other.rect.w - el.rect.w).abs() <= 1.0
@@ -440,7 +432,7 @@ fn edge_chain(page: &Page, id: usize, side: Side) -> EdgeChain {
         let Some(ink) = page.content_ink(at) else {
             return chain;
         };
-        let next = page.flow_children(at).into_iter().find(|child| {
+        let next = page.flow_children(at).find(|child| {
             page.els[*child]
                 .ink
                 .is_some_and(|rect| (rect.edge(side) - ink.edge(side)).abs() < 1.0)
@@ -487,7 +479,7 @@ fn left_edges(page: &Page, id: usize) -> Edges {
             edges.painted.push(text.x);
         }
         let start = |id: &usize| page.els[*id].ink.map_or(f64::MAX, |r| r.x);
-        let mut inner = page.flow_children(at);
+        let mut inner: Vec<_> = page.flow_children(at).collect();
         inner.sort_by(|a, b| start(a).total_cmp(&start(b)));
         if let [icon, label, ..] = inner.as_slice()
             && page.els[*icon].rect.w <= ICON
@@ -517,13 +509,10 @@ fn trailing(page: &Page, row: usize) -> Option<usize> {
     let mut at = row;
     // Step through wrappers down to the box that lays the row out.
     while !line(at) {
-        let [only] = page.flow_children(at)[..] else {
-            return None;
-        };
-        at = only;
+        at = page.only_flow_child(at)?;
     }
     loop {
-        let last = *page.flow_children(at).last()?;
+        let last = page.flow_children(at).next_back()?;
         let end = &page.els[last];
         if end.is_control() || end.is_surface() {
             return Some(last);
@@ -542,7 +531,7 @@ fn inset_mismatch(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     if !parent.stacks_vertically() || parent.style.text_align == "center" {
         return;
     }
-    let kids = page.flow_children(id);
+    let kids: Vec<_> = page.flow_children(id).collect();
     if kids.len() < 2 || matches!(parent.tag.as_str(), "ul" | "ol" | "menu") {
         return;
     }
@@ -581,13 +570,7 @@ fn inset_mismatch(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         // Padded content under an edge-to-edge image, bar or panel is a normal
         // card or page layout, so those neighbours are not evidence.
         let full_bleed = |j: &usize| {
-            std::iter::successors(Some(kids[*j]), |at| {
-                match page.flow_children(*at).as_slice() {
-                    [only] => Some(*only),
-                    _ => None,
-                }
-            })
-            .any(|at| {
+            std::iter::successors(Some(kids[*j]), |at| page.only_flow_child(*at)).any(|at| {
                 let other = &page.els[at];
                 (other.is_surface() || other.is_replaced()) && other.rect.w >= 0.98 * parent.rect.w
             })
@@ -666,8 +649,7 @@ fn padding(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     }
     let Some(ink) = page
         .flow_children(id)
-        .iter()
-        .filter_map(|c| page.els[*c].ink)
+        .filter_map(|c| page.els[c].ink)
         .reduce(Rect::union)
     else {
         return;
@@ -862,7 +844,6 @@ fn row_outlier(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     }
     let ends: Vec<(usize, usize)> = page
         .flow_children(id)
-        .into_iter()
         .filter_map(|row| Some((row, trailing(page, row)?)))
         .collect();
     let Some((first, end)) = ends.first().copied() else {

@@ -43,6 +43,7 @@ const CASES: &[Case] = &[
         good: &[
             "<style>.g+.g{border-top:1px solid #444}.g{padding:12px 0}</style><div><p>Applying matches</p><div class=g>One</div><div class=g>Two</div></div>",
             "<style>.g{border-top:1px solid #444;padding:12px 0}</style><div><h2>Items</h2><div class=g>One</div><div class=g>Two</div></div>",
+            "<style>.g{border-top:1px solid #444;padding:12px 0}</style><div><h2>Items</h2><div class=g>One</div><p hidden>Hidden</p><p style='position:fixed'>Overlay</p><div class=g>Two</div></div>",
             "<style>li{border-bottom:1px solid #444;padding:12px 0}</style><ul><li>One</li><li><b>Two</b></li><li>Three</li></ul>",
         ],
     },

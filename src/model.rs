@@ -184,6 +184,9 @@ impl El {
     pub fn shown(&self) -> bool {
         self.style.visible && self.style.display != "none" && !self.rect.is_empty()
     }
+    pub fn paints_in_flow(&self) -> bool {
+        self.in_flow() && self.shown() && self.ink.is_some()
+    }
     pub fn border_shown(&self, side: Side) -> bool {
         let i = side as usize;
         let color = self.style.border_color[i];
@@ -269,38 +272,52 @@ impl Page {
             matches!(el.style.overflow_y.as_str(), "auto" | "scroll")
                 && self
                     .flow_children(*a)
-                    .iter()
-                    .any(|c| self.els[*c].rect.bottom() > el.rect.bottom() + 1.0)
+                    .any(|c| self.els[c].rect.bottom() > el.rect.bottom() + 1.0)
         })
     }
 
     /// Children that take part in the parent's flow and are painted.
-    pub fn flow_children(&self, id: usize) -> Vec<usize> {
+    pub fn flow_children(&self, id: usize) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.els[id]
             .children
             .iter()
             .copied()
-            .filter(|child| {
-                let el = &self.els[*child];
-                el.in_flow() && el.shown() && el.ink.is_some()
-            })
-            .collect()
+            .filter(|child| self.els[*child].paints_in_flow())
+    }
+
+    pub fn only_flow_child(&self, id: usize) -> Option<usize> {
+        let mut kids = self.flow_children(id);
+        let first = kids.next()?;
+        kids.next().is_none().then_some(first)
     }
 
     /// What an element's text and flow children paint, without its own box.
     pub fn content_ink(&self, id: usize) -> Option<Rect> {
         self.flow_children(id)
-            .into_iter()
             .filter_map(|child| self.els[child].ink)
             .chain(self.els[id].text_rect)
             .reduce(Rect::union)
     }
 
-    pub fn siblings(&self, id: usize) -> Vec<usize> {
+    pub fn siblings(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
         self.els[id]
             .parent
-            .map(|parent| self.flow_children(parent))
-            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|parent| self.flow_children(parent))
+    }
+
+    /// The previous or next painted sibling of an in-flow item.
+    pub fn neighbour(&self, id: usize, side: Side) -> Option<usize> {
+        let el = &self.els[id];
+        // Extraction numbers children in DOM order, including hidden ones.
+        let children = &self.els[el.parent?].children;
+        let at = children.binary_search(&id).ok()?;
+        let painted = |s: &usize| self.els[*s].paints_in_flow();
+        if side == Side::Top {
+            children[..at].iter().copied().rfind(painted)
+        } else {
+            children[at + 1..].iter().copied().find(painted)
+        }
     }
 
     /// Whether two elements are instances of the same component.
@@ -309,16 +326,14 @@ impl Page {
         if a.tag != b.tag {
             return false;
         }
+        if a.class == b.class && !a.class.trim().is_empty() {
+            return true;
+        }
         let left: Vec<&str> = a.class.split_whitespace().collect();
         let right: Vec<&str> = b.class.split_whitespace().collect();
         if left.is_empty() && right.is_empty() {
-            let shape = |el: &El| {
-                el.children
-                    .iter()
-                    .map(|c| self.els[*c].tag.clone())
-                    .collect::<Vec<_>>()
-            };
-            return shape(a) == shape(b);
+            let tag = |c: &usize| &self.els[*c].tag;
+            return a.children.iter().map(tag).eq(b.children.iter().map(tag));
         }
         let shared = left.iter().filter(|class| right.contains(class)).count();
         shared * 10 >= left.len().max(right.len()) * 7
