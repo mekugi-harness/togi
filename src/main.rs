@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use rayon::prelude::*;
 use rules::{Hit, Rule};
 use std::collections::{BTreeMap, HashSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -44,9 +45,9 @@ pub struct CheckArgs {
     widths: Vec<u32>,
     #[arg(long, default_value_t = 800)]
     height: u32,
-    /// JavaScript workers; defaults to the core count less two, at most 10.
+    /// Parallel snapshots or layouts. Defaults to half the cores, at most 3.
     #[arg(long)]
-    workers: Option<usize>,
+    workers: Option<NonZeroUsize>,
     /// Colour scheme reported to the page.
     #[arg(long, default_value = "dark", value_parser = ["dark", "light"])]
     scheme: String,
@@ -112,7 +113,18 @@ fn run() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::Check(args) => check(&args),
+        Command::Check(args) => {
+            // Each Bun worker loads a whole application. Layout is CPU-heavy
+            // too, so keep both phases in the same pool on shared machines.
+            let workers = args.workers.map_or_else(
+                || std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(3)),
+                NonZeroUsize::get,
+            );
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()?
+                .install(|| check(&args))
+        }
     }
 }
 

@@ -113,7 +113,7 @@ can be checked too early, so avoid running togi next to other heavy jobs.
 | `--scheme light` | Check the light theme; the default is dark |
 | `--filter settings` | Check only stories whose id contains the text |
 | `--only stray-divider,text-spill` | Report only some rules |
-| `--workers 4` | Limit parallel JavaScript processes |
+| `--workers 2` | Limit snapshots and layout (default: half the CPUs, max 3) |
 
 `togi check --help` lists the rest.
 

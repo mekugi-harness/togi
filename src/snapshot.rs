@@ -19,8 +19,6 @@ const BATCH: usize = 12;
 /// endless loop. Far above what a loaded machine needs.
 const STARTUP: Duration = Duration::from_secs(60);
 const PER_STORY: Duration = Duration::from_secs(15);
-/// Each worker holds a whole app in memory, so leave room on small machines.
-const MAX_WORKERS: usize = 10;
 
 #[derive(Deserialize)]
 struct Sheet {
@@ -122,16 +120,8 @@ pub fn take(root: &Path, args: &CheckArgs, dark: bool) -> Result<Vec<State>> {
     };
     let script = std::env::temp_dir().join(format!("togi-{}.js", std::process::id()));
     std::fs::write(&script, RUNTIME)?;
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let workers = args
-        .workers
-        .unwrap_or(cores.saturating_sub(2).clamp(1, MAX_WORKERS));
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .build()?;
     let render = |batches: &[Vec<serde_json::Value>]| -> Result<Vec<State>> {
-        let results: Vec<Result<Vec<State>>> = pool.install(|| {
-        batches
+        let results: Vec<Result<Vec<State>>> = batches
             .par_iter()
             .map(|entries| {
                 let job = serde_json::json!({
@@ -143,8 +133,7 @@ pub fn take(root: &Path, args: &CheckArgs, dark: bool) -> Result<Vec<State>> {
                 states.extend(missing(entries, &args.widths, &states, &trouble));
                 Ok(states)
             })
-            .collect()
-        });
+            .collect();
         let mut states = Vec::new();
         for batch in results {
             states.extend(batch?);
