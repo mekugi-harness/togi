@@ -76,7 +76,7 @@ pub struct CheckArgs {
 }
 
 /// One defect, merged across every state and width that shows it.
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize)]
 pub struct Finding {
     pub rule: String,
     pub element: String,
@@ -150,12 +150,12 @@ fn check(args: &CheckArgs) -> Result<ExitCode> {
     let checked: Vec<Checked> = states
         .par_chunks(12)
         .flat_map_iter(|chunk| {
+            let checker = &checker;
             let mut focused = HashSet::new();
             chunk
                 .iter()
                 .filter(|state| !state.html.is_empty())
-                .map(|state| checker.state(state, &mut focused))
-                .collect::<Vec<_>>()
+                .map(move |state| checker.state(state, &mut focused))
         })
         .collect();
     let mut findings = merge(checked, &mut coverage);
@@ -231,9 +231,10 @@ struct Checked {
 impl Checker<'_> {
     fn state(&self, state: &snapshot::State, focused: &mut HashSet<String>) -> Checked {
         let (width, height) = (state.width, self.args.height);
+        let document = state.document();
         let render = |height| {
             layout::render(
-                &state.document(),
+                &document,
                 self.root,
                 (width, height),
                 self.dark,
@@ -242,7 +243,7 @@ impl Checker<'_> {
         };
         let mut view = render(height);
         if let Some(dir) = &self.args.dump {
-            report::dump(dir, state, width, &view.page);
+            report::dump(dir, state, &document, &view.page);
         }
         if view.page.is_blank() {
             return Checked {

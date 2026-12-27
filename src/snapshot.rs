@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::collections::HashSet;
+use std::fmt::Write as FmtWrite;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -21,13 +22,13 @@ const PER_STORY: Duration = Duration::from_secs(15);
 /// Each worker holds a whole app in memory, so leave room on small machines.
 const MAX_WORKERS: usize = 10;
 
-#[derive(Clone, Deserialize)]
-pub struct Sheet {
+#[derive(Deserialize)]
+struct Sheet {
     href: Option<String>,
     text: String,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 pub struct State {
     pub id: String,
     pub source: String,
@@ -40,18 +41,25 @@ pub struct State {
 
 impl State {
     pub fn document(&self) -> String {
-        let mut head = String::new();
+        let mut document = String::from("<!doctype html>");
+        // Scripts put attributes on `<head>`, so only its end tag is fixed text.
+        let Some((head, body)) = self.html.split_once("</head>") else {
+            document.push_str(&self.html);
+            return document;
+        };
+        document.push_str(head);
         for sheet in &self.css {
             match &sheet.href {
-                Some(href) => head.push_str(&format!("<link rel=\"stylesheet\" href=\"{href}\">")),
-                None => head.push_str(&format!("<style>{}</style>", sheet.text)),
+                Some(href) => write!(document, "<link rel=\"stylesheet\" href=\"{href}\">"),
+                None => write!(document, "<style>{}</style>", sheet.text),
             }
+            .unwrap();
         }
         // Transitions would otherwise freeze on their first frame.
-        head.push_str("<style>*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important;animation-fill-mode:both!important}</style>");
-        // Scripts put attributes on `<head>`, so only its end tag is fixed text.
-        head.push_str("</head>");
-        format!("<!doctype html>{}", self.html.replacen("</head>", &head, 1))
+        document.push_str("<style>*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important;animation-fill-mode:both!important}</style>");
+        document.push_str("</head>");
+        document.push_str(body);
+        document
     }
 }
 
@@ -137,7 +145,11 @@ pub fn take(root: &Path, args: &CheckArgs, dark: bool) -> Result<Vec<State>> {
             })
             .collect()
         });
-        Ok(results.into_iter().collect::<Result<Vec<_>>>()?.concat())
+        let mut states = Vec::new();
+        for batch in results {
+            states.extend(batch?);
+        }
+        Ok(states)
     };
     let mut states = render(&batches)?;
     // A story can stall on what the stories before it left behind, so give each

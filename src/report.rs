@@ -108,7 +108,7 @@ pub fn print(
     Ok(())
 }
 
-pub fn dump(dir: &Path, state: &State, width: u32, page: &Page) {
+pub fn dump(dir: &Path, state: &State, document: &str, page: &Page) {
     let rows: Vec<serde_json::Value> = page
         .els
         .iter()
@@ -121,11 +121,11 @@ pub fn dump(dir: &Path, state: &State, width: u32, page: &Page) {
             })
         })
         .collect();
-    let name = format!("{}@{width}.json", state.id.replace('/', "_"));
+    let name = format!("{}@{}.json", state.id.replace('/', "_"), state.width);
     let _ = std::fs::create_dir_all(dir);
     let _ = std::fs::write(
         dir.join(&name),
         serde_json::to_vec(&rows).unwrap_or_default(),
     );
-    let _ = std::fs::write(dir.join(name).with_extension("html"), state.document());
+    let _ = std::fs::write(dir.join(name).with_extension("html"), document);
 }
