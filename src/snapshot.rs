@@ -270,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn captures_live_fields_without_editing_the_next_viewport() {
+    fn captures_live_fields_and_responsive_layout_across_viewports() {
         let root = std::env::temp_dir().join(format!("togi-fields-{}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
         std::fs::write(
@@ -279,6 +279,22 @@ mod tests {
             <body><div class="box sb-wrapper">Ignored</div><p>Retained</p>
             <input value="initial"><input type="checkbox"><textarea>before</textarea>
             <script>
+            // Scroll locks reserve this much space when an overlay opens.
+            function measure() {
+              const root = document.documentElement;
+              document.body.dataset.viewport = root.clientWidth + 'x' + root.clientHeight;
+              document.body.style.paddingRight = window.innerWidth - root.clientWidth + 'px';
+            }
+            measure();
+            window.addEventListener('resize', measure);
+            const wide = window.matchMedia('(min-width: 1024px)');
+            const update = () => document.body.dataset.wide = wide.matches;
+            update();
+            wide.addEventListener('change', update);
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.font = '600 14px sans-serif';
+            document.body.dataset.wrap = ['語音轉錄與翻譯', 'English']
+              .filter(label => ctx.measureText(label).width > 64).join(',');
             const [text, box] = document.querySelectorAll('input');
             text.value = 'after';
             box.checked = true;
@@ -292,15 +308,23 @@ mod tests {
         std::fs::write(&script, RUNTIME).unwrap();
         let job = serde_json::json!({
             "mode": "app", "entries": [{"id": "/"}], "root": root, "timeoutMs": 1500,
-            "widths": [1280, 390], "height": 800, "dark": true,
+            "widths": [1280, 390, 1280], "height": 800, "dark": true,
         });
         let (states, trouble) =
             run_batch(&script, &job.to_string(), Duration::from_secs(20)).unwrap();
         std::fs::remove_dir_all(root).unwrap();
-        assert_eq!(states.len(), 2, "{trouble}");
+        assert_eq!(states.len(), 3, "{trouble}");
         for state in states {
             let html = state.document();
             assert!(html.contains("Retained"), "{html}");
+            assert!(
+                html.contains(&format!(r#"data-viewport="{}x800""#, state.width)),
+                "{html}"
+            );
+            assert!(html.contains("padding-right: 0px"), "{html}");
+            let wide = state.width >= 1024;
+            assert!(html.contains(&format!(r#"data-wide="{wide}""#)), "{html}");
+            assert!(html.contains(r#"data-wrap="語音轉錄與翻譯""#), "{html}");
             assert!(html.contains(r#"value="after""#));
             assert!(html.contains("checked"));
             assert!(html.contains("one &amp; two"));
