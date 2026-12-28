@@ -164,6 +164,34 @@ fn checker(only: &[Rule]) -> Checker<'_> {
 }
 
 #[test]
+fn compares_labels_even_when_the_leading_icons_align() {
+    let checker = checker(&[Rule::InsetMismatch]);
+    let check = |gap, size, layout: &str| {
+        findings(&checker, &format!(
+            "<style>article,section{{display:flex;gap:8px}}svg{{width:14px;height:14px}}</style>
+             <main><article class=row><svg></svg><span>Thought</span></article>
+             <article class=row style='gap:{gap}px;{layout}'>
+             <section style='display:grid;grid-template-columns:subgrid;grid-column:1/-1;gap:normal'>
+             <span style='width:fit-content'><svg style='width:{size}px'></svg></span><div>Question<br>Answer</div>
+             </section></article></main>"
+        ))
+    };
+    for (gap, count) in [(8, 0), (12, 1)] {
+        let rows = format!(
+            "<style>article{{display:flex;gap:8px}}svg{{width:14px;height:14px}}</style>
+             <main><article><svg></svg><span>Thought</span></article>
+             <article style='gap:{gap}px'><svg></svg><span>Question</span></article></main>"
+        );
+        assert_eq!(findings(&checker, &rows).len(), count);
+    }
+    let grid = "display:grid;grid-template-columns:max-content 1fr";
+    assert_eq!(check(12, 14, grid).len(), 1);
+    assert!(check(8, 14, grid).is_empty());
+    assert!(check(12, 20, grid).is_empty());
+    assert!(check(12, 14, "display:block").is_empty());
+}
+
+#[test]
 fn overlap_keeps_the_first_dom_example_when_boxes_move() {
     let checker = checker(&[Rule::TextOverlap]);
     let hits = findings(

@@ -140,6 +140,7 @@ pub fn render(
     };
     // Blitz leaves `:has()` off, but shipped stylesheets rely on it.
     stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
     let mut doc = HtmlDocument::from_html(
         &keyboard_html(html),
         DocumentConfig {
@@ -290,10 +291,28 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
     let quad = |prefix: &str, suffix: &str| -> [f64; 4] {
         ["top", "right", "bottom", "left"].map(|side| px(&get(&format!("{prefix}-{side}{suffix}"))))
     };
+    let display = get("display");
+    // Blitz lays out subgrids as independent grids. The shorthand retains
+    // the computed track list even when the longhand returns used widths.
+    let icon_track_gap = if display.ends_with("grid") {
+        let template = get("grid-template");
+        let columns = template.rsplit_once(" / ").map(|(_, cols)| cols);
+        let gap = get("column-gap");
+        match columns {
+            Some(cols) if cols.starts_with("max-content ") => Some(px(&gap)),
+            Some("subgrid") => parent.and_then(|p| p.icon_track_gap).map(|inherited| {
+                if gap == "normal" { inherited } else { px(&gap) }
+            }),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let box_shadow = get("box-shadow");
     let opacity: f32 = get("opacity").parse().unwrap_or(1.0);
     Style {
-        display: get("display"),
+        display,
+        icon_track_gap,
         position: get("position"),
         float: get("float"),
         flex_direction: get("flex-direction"),

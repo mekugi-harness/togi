@@ -524,6 +524,48 @@ fn trailing(page: &Page, row: usize) -> Option<usize> {
     }
 }
 
+/// Follow the leading edge through wrappers and optional timeline markers.
+/// Return the aligned graphic, the label inset and the box setting the gap.
+fn icon_label(page: &Page, mut row: usize) -> Option<(Rect, f64, usize)> {
+    loop {
+        let mut kids = page.flow_children(row);
+        let first = kids.next()?;
+        let Some(label) = kids.next() else {
+            row = first;
+            continue;
+        };
+        let leading = &page.els[first];
+        if leading.rect.w > ICON {
+            return None;
+        }
+        let graphic = std::iter::successors(Some(first), |id| page.only_flow_child(*id))
+            .find(|id| matches!(page.els[*id].tag.as_str(), "svg" | "img"));
+        let Some(graphic) = graphic else {
+            if leading.text_rect.is_some() || page.els[label].rect.x < leading.rect.right() {
+                return None;
+            }
+            row = label;
+            continue;
+        };
+        let icon = page.els[graphic].rect;
+        let ink = page.els[label].ink?;
+        if ink.x >= icon.right() && ink.y < icon.bottom() && ink.bottom() > icon.y {
+            return Some((icon, ink.x, row));
+        }
+        // A subgrid may wrap the label below the icon in Blitz only.
+        let gap = page.els[row].style.icon_track_gap?;
+        if ink.y < icon.bottom() || (leading.rect.w - icon.w).abs() > 1.0 {
+            return None;
+        }
+        let owner = page
+            .ancestors(row)
+            .take_while(|id| page.els[*id].style.icon_track_gap == Some(gap))
+            .last()
+            .unwrap_or(row);
+        return Some((icon, icon.right() + gap, owner));
+    }
+}
+
 /// One block in a stack starts further in than its neighbours, only because of
 /// padding nobody can see.
 fn inset_mismatch(page: &Page, id: usize, hits: &mut Vec<Hit>) {
@@ -532,6 +574,27 @@ fn inset_mismatch(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         return;
     }
     let kids: Vec<_> = page.flow_children(id).collect();
+    for pair in kids.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if page.els[a].rect.bottom() > page.els[b].rect.y + 1.0 || !page.alike(a, b) {
+            continue;
+        }
+        if let (Some((left, x, first)), Some((right, y, second))) =
+            (icon_label(page, a), icon_label(page, b))
+            && (left.x - right.x).abs() <= 1.0
+            && (left.w - right.w).abs() <= 1.0
+            && (4.0..=16.0).contains(&(x - y).abs())
+        {
+            hits.push(Hit::new(
+                Rule::InsetMismatch,
+                if x > y { first } else { second },
+                format!(
+                    "label starts {}px further in despite aligned icons",
+                    round((x - y).abs())
+                ),
+            ));
+        }
+    }
     if kids.len() < 2 || matches!(parent.tag.as_str(), "ul" | "ol" | "menu") {
         return;
     }
