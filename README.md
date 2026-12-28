@@ -156,21 +156,22 @@ landed within 2px of Chromium or within the drift from font metrics.
 
 A separate check of five Storybooks at 390px and 1280px covered 1,600
 story and width combinations, including 42 partial and two blank renders.
-The seven additional rules and the collapsed-label check produced these
-candidates after source grouping:
+We checked the 18 grouped findings from ten new or expanded rules against
+live stories in Ardia. Seven did not reproduce. After fixing the snapshot
+and subgrid checks, togi reported these 11:
 
-| Check | Findings |
-| --- | ---: |
-| Collapsed labels | 6 |
-| `box-spill` | 3 |
-| `peer-size`, `unnamed-action` | 2 each |
-| `text-contrast`, `crowded-actions` | 1 each |
-| `row-alignment`, `wrapped-action` | 0 |
+| Check | Before | After |
+| --- | ---: | ---: |
+| `text-spill`: collapsed labels | 6 | 3 |
+| `text-spill`: other overflow | 3 | 1 |
+| `box-spill` | 3 | 1 |
+| `peer-size`, `unnamed-action` | 2 each | 2 each |
+| `text-contrast`, `crowded-actions` | 1 each | 1 each |
+| `row-alignment`, `wrapped-action`, `broken-wrap`, `empty-box` | 0 | 0 |
 
-These counts are not an accuracy estimate. Chromium confirmed the zero
-widths in the captured pages, but some story containers were themselves
-collapsed. Different SVG box sizes can also be deliberate. Neither sample
-measured how many defects togi misses.
+These are observations, not an accuracy estimate. For example, two SVG
+icons really can have different sizes by design. Neither sample measured
+how many defects togi misses.
 
 ## Limits
 
@@ -180,8 +181,9 @@ measured how many defects togi misses.
   A label reference can exist but point to empty content. Contrast checks
   skip uncertain backgrounds and can miss inline text. Text strokes and
   hidden content that the layout engine ignores can cause false alarms.
-- JavaScript that positions elements by measuring them, as popovers, virtual lists and charts do,
-  receives zeros. Their contents are checked but their position may be wrong.
+- Scripts can read the viewport size, but measurements of individual
+  elements return zeros. Canvas text widths are estimates. Check popovers,
+  virtual lists and diagrams in the live app, not just the captured HTML.
 - Focus checks model keyboard navigation. They match `:focus-visible` as
   `:focus` and enable `data-keyboard-focus` on the root while probing
   controls. Custom keyboard handlers and focus traps do not run.
@@ -193,7 +195,7 @@ measured how many defects togi misses.
 
 ```bash
 just check          # formatting, lint, embedded runtime and rule fixtures
-just bundle         # after editing runtime/snapshot.ts
+just bundle         # after changing the snapshot worker or its patches
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the release steps.

@@ -12,8 +12,13 @@ Run before opening a pull request:
 just check
 ```
 
-After editing `runtime/snapshot.ts`, run `just bundle` and commit `runtime/dist/snapshot.js` in a
-separate commit. CI fails when the two disagree.
+After editing `runtime/snapshot.ts` or its dependencies, run `just bundle`.
+Commit `runtime/dist/snapshot.js` separately. CI checks that it matches.
+
+Bun applies the versioned happy-dom patch in `runtime/patches/` on install.
+When updating happy-dom, check which fixes are still needed with the
+snapshot tests. Rebuild the worker before testing. Replaying old HTML
+does not run the worker.
 
 ## Rules
 
