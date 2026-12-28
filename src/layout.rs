@@ -144,6 +144,11 @@ pub fn render(
     stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.line-clamp.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.display-webkit-box.enabled", true);
+    // Preserve paint overrides for the text contrast check.
+    stylo_static_prefs::set_pref!("layout.css.webkit-text-fill-color.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.background-clip.text.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.backdrop-filter.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.masking.enabled", true);
     let mut doc = HtmlDocument::from_html(
         &keyboard_html(html),
         DocumentConfig {
@@ -163,6 +168,31 @@ pub fn render(
 }
 
 impl Rendered {
+    /// Resolve extra paint properties only for rules that need them.
+    /// Contrast depends on every ancestor; empty markers only on themselves.
+    pub fn resolve_paint(&mut self, contrast: bool) {
+        for (el, &node) in self.page.els.iter_mut().zip(&self.nodes) {
+            if !el.style.visible || el.style.paint_effect || (!contrast && el.role != "img") {
+                continue;
+            }
+            let get = |name: &str| self.doc.resolved_style_value(node, name);
+            el.style.paint_effect = get("text-shadow") != "none"
+                || get("filter") != "none"
+                || get("backdrop-filter") != "none"
+                || get("mix-blend-mode") != "normal"
+                || get("background-clip") == "text"
+                || get("clip") != "auto"
+                || get("clip-path") != "none"
+                || get("mask-image") != "none";
+            if contrast && el.text_rect.is_some() && !el.style.paint_effect {
+                el.style.foreground = match get("-webkit-text-fill-color").as_str() {
+                    "currentcolor" => parse_color(&get("color")),
+                    fill => parse_color(fill),
+                };
+            }
+        }
+    }
+
     pub fn prepare_keyboard_focus(&mut self) {
         if self.doc.get_focussed_node_id().is_some() {
             self.doc.clear_focus();
@@ -225,10 +255,13 @@ pub fn px(value: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
+fn try_parse_color(value: &str) -> Option<Rgba> {
+    let color = color::parse_color(value).ok()?;
+    Some(Rgba(color.to_alpha_color::<color::Srgb>().components))
+}
+
 pub fn parse_color(value: &str) -> Rgba {
-    color::parse_color(value)
-        .map(|color| Rgba(color.to_alpha_color::<color::Srgb>().components))
-        .unwrap_or_default()
+    try_parse_color(value).unwrap_or_default()
 }
 
 /// Splits on commas outside parentheses.
@@ -312,6 +345,7 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
         None
     };
     let box_shadow = get("box-shadow");
+    let background = try_parse_color(&get("background-color"));
     let opacity: f32 = get("opacity").parse().unwrap_or(1.0);
     let visibility_hidden = get("visibility") != "visible";
     Style {
@@ -332,7 +366,9 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
         // Treats a hidden or fully transparent ancestor as hiding its subtree.
         visibility_hidden,
         visible: !visibility_hidden && opacity > 0.02 && parent.is_none_or(|p| p.visible),
-        background: parse_color(&get("background-color")),
+        foreground: Rgba::default(),
+        paint_effect: background.is_none() || opacity < 1.0 || box_shadow.contains("inset"),
+        background: background.unwrap_or_default(),
         background_image: get("background-image") != "none",
         shadow: painted_layers(&box_shadow, false)
             .into_iter()
@@ -527,6 +563,8 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
                 || parent.is_some_and(|p| els[p].name_hidden),
             link: tag == "a" && node.attr("href".into()).is_some(),
             name_hint: name_hint(doc, node, &tag),
+            disabled: data.has_attr(blitz_dom::local_name!("disabled"))
+                || attr("aria-disabled").eq_ignore_ascii_case("true"),
             rect,
             style,
             text_rect: text_box.map(|t| t.0.moved(shift)),

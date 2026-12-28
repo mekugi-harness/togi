@@ -107,6 +107,9 @@ pub struct Style {
     /// Unlike visual paint, a name can come from fully transparent text.
     pub visibility_hidden: bool,
     pub visible: bool,
+    pub foreground: Rgba,
+    /// The visible colours cannot be derived from flat fills alone.
+    pub paint_effect: bool,
     pub background: Rgba,
     pub background_image: bool,
     /// Drop shadow with visible paint; inset shadows and rings are excluded.
@@ -135,6 +138,7 @@ pub struct El {
     pub link: bool,
     /// A potential name from markup, not counting this element's text.
     pub name_hint: bool,
+    pub disabled: bool,
     pub rect: Rect,
     pub style: Style,
     /// Union of the element's own line boxes, trimmed of trailing whitespace.

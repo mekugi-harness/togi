@@ -266,6 +266,10 @@ impl Checker<'_> {
             };
         }
         let wanted = |rule: Rule| self.only.is_empty() || self.only.contains(&rule);
+        let contrast = wanted(Rule::TextContrast);
+        if contrast || wanted(Rule::EmptyBox) {
+            view.resolve_paint(contrast);
+        }
         let mut hits = rules::check(&view.page, wanted);
         // Overflow that a taller window absorbs comes from a fixed-height
         // frame, such as a story decorator, not from how the page is built.

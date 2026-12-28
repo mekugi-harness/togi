@@ -2,6 +2,7 @@
 //! a fix, plus the measurement that triggered it.
 
 mod bounds;
+mod contrast;
 
 use crate::model::{El, Page, Rect, Side};
 use std::collections::HashSet;
@@ -13,6 +14,7 @@ pub enum Rule {
     DoubleDivider,
     NestedBorder,
     BorderStack,
+    TextContrast,
     BorderBox,
     InsetMismatch,
     StackedPadding,
@@ -27,12 +29,13 @@ pub enum Rule {
     PageScroll,
 }
 
-pub const RULES: [Rule; 17] = [
+pub const RULES: [Rule; 18] = [
     Rule::FocusBorder,
     Rule::StrayDivider,
     Rule::DoubleDivider,
     Rule::NestedBorder,
     Rule::BorderStack,
+    Rule::TextContrast,
     Rule::BorderBox,
     Rule::InsetMismatch,
     Rule::StackedPadding,
@@ -55,6 +58,7 @@ impl Rule {
             Rule::DoubleDivider => "double-divider",
             Rule::NestedBorder => "nested-border",
             Rule::BorderStack => "border-stack",
+            Rule::TextContrast => "text-contrast",
             Rule::BorderBox => "border-box",
             Rule::InsetMismatch => "inset-mismatch",
             Rule::StackedPadding => "stacked-padding",
@@ -99,6 +103,7 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     // Some rules share a decision, e.g. a nested border takes precedence
     // over a border stack even when only the latter is requested.
     let dividers = wanted(Rule::StrayDivider);
+    let contrast = wanted(Rule::TextContrast);
     let insets = wanted(Rule::InsetMismatch);
     let names = wanted(Rule::UnnamedAction);
     let empty = wanted(Rule::EmptyBox);
@@ -134,6 +139,9 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
         }
         if dividers {
             stray_divider(page, id, &mut hits);
+        }
+        if contrast {
+            contrast::check(page, id, &mut hits);
         }
         if borders {
             border_box(page, id, &mut hits);
@@ -833,6 +841,7 @@ fn empty_box(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         && el.children.is_empty()
         && el.text_rect.is_none()
         && !el.style.animated
+        && !el.style.paint_effect
         && !el.has_fill()
         && !el.style.background_image
         && !el.style.shadow
