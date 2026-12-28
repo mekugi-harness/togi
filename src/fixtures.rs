@@ -515,10 +515,15 @@ fn reports_the_mismatched_label_just_once() {
              <button class=tab><span>Details</span></button>
              <button class=tab><span>History</span></button></div>"
         );
-        let hits = findings(&checker, &body);
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].text, label);
-        assert_eq!(hits[0].count, 1);
+        for width in ["auto", "100.4px"] {
+            let hits = findings(
+                &checker,
+                &format!("<style>.tab{{width:{width}}}</style>{body}"),
+            );
+            assert_eq!(hits.len(), 1, "{width}");
+            assert_eq!(hits[0].text, label, "{width}");
+            assert_eq!(hits[0].count, 1);
+        }
     }
 }
 

@@ -18,7 +18,10 @@ fn peer(page: &Page, a: usize, side: Side) -> Option<usize> {
     }
     let (x, y) = (left.rect, right.rect);
     let gap = x.x.max(y.x) - x.right().min(y.right());
-    ((0.0..=16.0).contains(&gap)
+    // Blitz snaps positions and widths separately. Touching buttons can
+    // appear to overlap by one layout unit when the label widths vary.
+    const UNIT: f64 = 1.0 / 64.0;
+    ((-UNIT..=16.0 + UNIT).contains(&gap)
         && (x.y - y.y).abs() <= 1.0
         && (x.h - y.h).abs() <= 1.0
         && left.border_sides() == right.border_sides()
