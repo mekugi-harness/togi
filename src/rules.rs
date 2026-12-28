@@ -825,6 +825,32 @@ fn unnamed_action(page: &Page, id: usize, hits: &mut Vec<Hit>) {
 
 fn empty_box(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     let el = &page.els[id];
+    if el.role == "img"
+        && el.name_hint
+        && !el.name_hidden
+        && !el.is_replaced()
+        && el.text.is_empty()
+        && el.children.is_empty()
+        && el.text_rect.is_none()
+        && !el.style.animated
+        && !el.has_fill()
+        && !el.style.background_image
+        && !el.style.shadow
+        && el.border_sides() == 0
+        && (4.0..=ICON).contains(&el.rect.w)
+        && (4.0..=ICON).contains(&el.rect.h)
+    {
+        hits.push(Hit::new(
+            Rule::EmptyBox,
+            id,
+            format!(
+                "named {}x{}px image has no visible content, fill or border",
+                round(el.rect.w),
+                round(el.rect.h)
+            ),
+        ));
+        return;
+    }
     if el.is_control()
         || el.is_replaced()
         || el.style.animated

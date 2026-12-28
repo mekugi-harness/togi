@@ -127,6 +127,18 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        // A missing colour utility leaves the named status indicator bare.
+        rule: Rule::EmptyBox,
+        bad: "Thread<span role=img aria-label=Unread
+              style='position:absolute;width:8px;height:8px'></span>",
+        good: &[
+            "Thread<span role=img aria-label=Unread style='display:inline-block;width:8px;height:8px;background:#f34'></span>",
+            "Thread<span role=img aria-label=Unread style='display:inline-block;width:8px;height:8px;border:1px solid red'></span>",
+            "Thread<span style='display:inline-block;width:8px;height:8px'></span>",
+            "<style>span::before{content:'!'}</style><p>Thread<span role=img aria-label=Unread style='display:inline-block;width:8px;height:8px'></span></p>",
+        ],
+    },
+    Case {
         rule: Rule::EmptyBox,
         bad: "<div style='border:1px solid #555;height:40px'></div>",
         good: &["<div contenteditable=true><ul><li style='height:20px'></li></ul></div>"],

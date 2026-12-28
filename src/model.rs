@@ -260,7 +260,12 @@ impl Page {
             .els
             .iter()
             .filter(|el| el.shown() && !matches!(el.tag.as_str(), "html" | "body"))
-            .any(|el| el.text_rect.is_some() || el.is_replaced() || el.is_surface())
+            .any(|el| {
+                el.text_rect.is_some()
+                    || el.is_replaced()
+                    || el.is_surface()
+                    || (el.role == "img" && el.name_hint && !el.name_hidden)
+            })
     }
 
     pub fn ancestors(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
