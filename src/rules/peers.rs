@@ -106,3 +106,128 @@ pub(super) fn check(page: &Page, id: usize) -> Option<Hit> {
     let message = format!("adjacent controls differ: {}", differences.join(", "));
     Some(Hit::new(Rule::PeerSize, owner, message))
 }
+
+/// Two distinct targets interfere even if neither contains text. Measure
+/// buttons, not their icons, and leave ordinary inline links alone.
+pub(super) fn crowded(page: &Page, id: usize) -> Option<Hit> {
+    let active = |el: &El| {
+        action(el)
+            && el.paints_in_flow()
+            && !el.disabled
+            && !el.name_hidden
+            && !el.style.animated
+            && el.rect.w > 2.0
+            && el.rect.h > 2.0
+    };
+    let a = &page.els[id];
+    if !active(a) {
+        return None;
+    }
+    let next = page.neighbour(id, Side::Bottom)?;
+    let b = &page.els[next];
+    if !active(b) || super::bounds::concealed(page, id) {
+        return None;
+    }
+    let (x, y) = (a.rect, b.rect);
+    let message = if let Some(shared) = x.intersect(y)
+        && shared.w >= 4.0
+        && shared.h >= 4.0
+    {
+        format!(
+            "control overlaps `{}` by {}x{}px",
+            a.name(),
+            round(shared.w),
+            round(shared.h)
+        )
+    } else {
+        // Tiny neighbours are usable when there is room around them.
+        let small = |el: &El| {
+            el.rect.w < 24.0
+                && el.rect.h < 24.0
+                && !el
+                    .children
+                    .iter()
+                    .any(|&kid| page.els[kid].tag == "::pseudo")
+        };
+        let distance = (x.x - y.x + (x.w - y.w) / 2.0).hypot(x.y - y.y + (x.h - y.h) / 2.0);
+        if !small(a) || !small(b) || distance >= 23.5 {
+            return None;
+        }
+        format!(
+            "small controls only {}px apart centre to centre",
+            round(distance)
+        )
+    };
+    Some(Hit::new(Rule::CrowdedActions, next, message))
+}
+
+/// A compact two-part row. Do not infer the intended layout of whole
+/// toolbars, stacked forms, multiline descriptions or groups of badges.
+pub(super) fn row(page: &Page, id: usize, aligned: bool, wrapped: bool) -> Option<Hit> {
+    let row = &page.els[id];
+    if !row.style.display.ends_with("flex")
+        || row.style.flex_direction != "row"
+        || row.text_rect.is_some()
+        || row.name_hidden
+    {
+        return None;
+    }
+    let mut children = page.flow_children(id);
+    let (a, b) = (children.next()?, children.next()?);
+    if children.next().is_some() {
+        return None;
+    }
+    let (first, second) = (&page.els[a], &page.els[b]);
+    if wrapped
+        && row.style.flex_wrap
+        && action(second)
+        && second.rect.y >= first.rect.bottom() - 1.0
+        && second.rect.w <= row.rect.w / 3.0
+        && first.rect.w >= row.rect.w * 0.65
+        && first.rect.h <= 48.0
+        && std::iter::successors(Some(a), |at| page.only_flow_child(*at)).any(|at| {
+            let el = &page.els[at];
+            el.lines == 1
+                && el.style.text_overflow == "ellipsis"
+                && matches!(el.style.overflow_x.as_str(), "hidden" | "clip")
+        })
+    {
+        return Some(Hit::new(
+            Rule::WrappedAction,
+            id,
+            format!(
+                "{}px action wraps alone below a label that can truncate",
+                round(second.rect.w)
+            ),
+        ));
+    }
+    if !aligned
+        || !matches!(first.tag.as_str(), "svg" | "img")
+        || first.rect.w > ICON
+        || first.rect.h > ICON
+        || first.rect.h < 12.0
+        || second.lines != 1
+        || second.text.is_empty()
+    {
+        return None;
+    }
+    let line = second.text_rect?;
+    let icon = first.rect;
+    let gap = line.x - icon.right();
+    let drift = (icon.y + icon.h * 0.5 - line.y - line.h * 0.5).abs();
+    if !(0.0..=16.0).contains(&gap)
+        || !(4.0..=12.0).contains(&drift)
+        || icon.y >= line.bottom()
+        || icon.bottom() <= line.y
+    {
+        return None;
+    }
+    Some(Hit::new(
+        Rule::RowAlignment,
+        id,
+        format!(
+            "icon and single-line label centres differ by {}px vertically",
+            round(drift)
+        ),
+    ))
+}

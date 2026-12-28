@@ -314,6 +314,53 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        rule: Rule::CrowdedActions,
+        bad: "<div style='display:flex'><button style='width:40px;height:36px'>A</button>
+              <button style='width:40px;height:36px;margin-left:-14px'>B</button></div>",
+        good: &[
+            "<div style='display:flex'><button>Save</button><button style='margin-left:-1px'>More</button></div>",
+            "<div style='display:flex'><button>Open</button><button style='position:absolute'>Close</button></div>",
+            "<p><a href='/a'>1</a><a href='/b'>2</a></p>",
+        ],
+    },
+    Case {
+        rule: Rule::CrowdedActions,
+        bad: "<style>button{width:18px;height:18px}</style>
+              <div style='display:flex'><button>A</button><button>B</button></div>",
+        good: &[
+            "<style>button{width:18px;height:18px}</style>
+             <div style='display:flex;gap:10px'><button>A</button><button>B</button></div>",
+            "<style>button{width:28px;height:28px}svg{width:12px;height:12px}</style>
+             <div style='display:flex'><button><svg></svg></button><button><svg></svg></button></div>",
+            "<div style='display:flex'><button>A</button><button disabled>B</button></div>",
+        ],
+    },
+    Case {
+        rule: Rule::RowAlignment,
+        bad: "<div style='display:flex;align-items:start;gap:8px'>
+              <svg width=14 height=14></svg><span style='line-height:28px'>Details</span></div>",
+        good: &[
+            "<div style='display:flex;align-items:center;gap:8px'>
+             <svg width=14 height=14></svg><span style='line-height:28px'>Details</span></div>",
+            "<div style='display:flex;align-items:center;gap:8px'>
+             <svg width=16 height=16></svg><span>Heading<br>Subtitle</span></div>",
+            "<div style='display:flex;align-items:start;gap:8px'>
+             <img width=48 height=48><span>Avatar</span></div>",
+        ],
+    },
+    Case {
+        rule: Rule::WrappedAction,
+        bad: "<div style='display:flex;flex-wrap:wrap;width:240px;gap:6px'>
+              <span style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>long-path-to-the-current-document.txt</span>
+              <button>Diff</button></div>",
+        good: &[
+            "<div style='display:flex;flex-wrap:wrap;width:240px'><span style='overflow:hidden;text-overflow:ellipsis'>File</span><button>Diff</button></div>",
+            "<div style='display:flex;width:240px'><span style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>long-path-to-the-current-document.txt</span><button>Diff</button></div>",
+            "<div style='display:flex;flex-wrap:wrap;width:240px'><span>This text should stay fully readable on its own line.</span><button>More</button></div>",
+            "<div style='display:flex;flex-direction:column;width:240px'><span style='overflow:hidden;text-overflow:ellipsis'>File</span><button>More</button></div>",
+        ],
+    },
+    Case {
         rule: Rule::PageScroll,
         bad: "<header style='height:80px'>Bar</header><div style='height:100vh;overflow-y:auto'><p>Pane</p></div>",
         good: &[

@@ -28,10 +28,13 @@ pub enum Rule {
     RowOutlier,
     BoxSpill,
     PeerSize,
+    CrowdedActions,
+    RowAlignment,
+    WrappedAction,
     PageScroll,
 }
 
-pub const RULES: [Rule; 19] = [
+pub const RULES: [Rule; 22] = [
     Rule::FocusBorder,
     Rule::StrayDivider,
     Rule::DoubleDivider,
@@ -50,6 +53,9 @@ pub const RULES: [Rule; 19] = [
     Rule::RowOutlier,
     Rule::BoxSpill,
     Rule::PeerSize,
+    Rule::CrowdedActions,
+    Rule::RowAlignment,
+    Rule::WrappedAction,
     Rule::PageScroll,
 ];
 
@@ -74,6 +80,9 @@ impl Rule {
             Rule::RowOutlier => "row-outlier",
             Rule::BoxSpill => "box-spill",
             Rule::PeerSize => "peer-size",
+            Rule::CrowdedActions => "crowded-actions",
+            Rule::RowAlignment => "row-alignment",
+            Rule::WrappedAction => "wrapped-action",
             Rule::PageScroll => "page-scroll",
         }
     }
@@ -114,6 +123,9 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     let bounds = wanted(Rule::BoxSpill);
     let rows = wanted(Rule::RowOutlier);
     let peers = wanted(Rule::PeerSize);
+    let crowded = wanted(Rule::CrowdedActions);
+    let aligned = wanted(Rule::RowAlignment);
+    let wrapped = wanted(Rule::WrappedAction);
     let borders = [Rule::NestedBorder, Rule::BorderStack, Rule::BorderBox]
         .into_iter()
         .any(&wanted);
@@ -165,6 +177,12 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
         }
         if rows {
             row_outlier(page, id, &mut hits);
+        }
+        if crowded {
+            hits.extend(peers::crowded(page, id));
+        }
+        if aligned || wrapped {
+            hits.extend(peers::row(page, id, aligned, wrapped));
         }
         if peers {
             hits.extend(peers::check(page, id));

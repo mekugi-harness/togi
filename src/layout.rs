@@ -357,6 +357,7 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
         position: get("position"),
         float: get("float"),
         flex_direction: get("flex-direction"),
+        flex_wrap: get("flex-wrap") == "wrap",
         text_align: get("text-align"),
         font_size: px(&get("font-size")),
         overflow_x: get("overflow-x"),

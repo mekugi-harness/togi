@@ -94,6 +94,7 @@ pub struct Style {
     pub position: String,
     pub float: String,
     pub flex_direction: String,
+    pub flex_wrap: bool,
     /// Gap after a leading max-content track, including through column subgrids.
     pub icon_track_gap: Option<f64>,
     pub text_align: String,
