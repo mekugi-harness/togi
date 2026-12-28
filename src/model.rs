@@ -100,6 +100,7 @@ pub struct Style {
     pub overflow_x: String,
     pub overflow_y: String,
     pub text_overflow: String,
+    pub line_clamp: bool,
     pub cursor: String,
     /// Has an intrinsic `min-width`, so it always fits its content.
     pub grows: bool,

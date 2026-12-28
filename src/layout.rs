@@ -141,6 +141,8 @@ pub fn render(
     // Blitz leaves `:has()` off, but shipped stylesheets rely on it.
     stylo_static_prefs::set_pref!("layout.css.has-selector.enabled", true);
     stylo_static_prefs::set_pref!("layout.css.grid-template-subgrid-value.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.line-clamp.enabled", true);
+    stylo_static_prefs::set_pref!("layout.css.display-webkit-box.enabled", true);
     let mut doc = HtmlDocument::from_html(
         &keyboard_html(html),
         DocumentConfig {
@@ -311,6 +313,9 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
     let box_shadow = get("box-shadow");
     let opacity: f32 = get("opacity").parse().unwrap_or(1.0);
     Style {
+        // Servo does not expose the legacy -webkit-line-clamp shorthand.
+        line_clamp: matches!(display.as_str(), "-webkit-box" | "-webkit-inline-box")
+            || !matches!(get("line-clamp").as_str(), "" | "none"),
         display,
         icon_track_gap,
         position: get("position"),

@@ -101,7 +101,14 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     let mut hits = vec![];
     for id in 0..page.els.len() {
         let el = &page.els[id];
-        if !el.shown() || el.tag == "html" || el.tag == "body" {
+        if el.tag == "html" || el.tag == "body" || !el.style.visible {
+            continue;
+        }
+        // A squeezed label can have text layout but no visible box.
+        if text && el.rect.h > 2.0 {
+            text_fit(page, id, &mut hits);
+        }
+        if !el.shown() {
             continue;
         }
         if dividers {
@@ -118,9 +125,6 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
         }
         if empty {
             empty_box(page, id, &mut hits);
-        }
-        if text {
-            text_fit(page, id, &mut hits);
         }
         if rows {
             row_outlier(page, id, &mut hits);
@@ -790,11 +794,34 @@ fn text_fit(page: &Page, id: usize, hits: &mut Vec<Hit>) {
     if el.aria_hidden || page.ancestors(id).any(|a| page.els[a].aria_hidden) {
         return;
     }
+    if el.rect.w <= 2.0 {
+        if el.in_flow()
+            && el.rect.h >= 8.0
+            && !el.text.is_empty()
+            && el.style.text_overflow == "ellipsis"
+            && matches!(el.style.overflow_x.as_str(), "hidden" | "clip")
+            && let Some(parent) = el.parent
+            && (page.els[parent].style.display.ends_with("flex")
+                || page.els[parent].style.display.ends_with("grid"))
+            && page.flow_children(parent).any(|kid| kid != id)
+        {
+            hits.push(Hit::new(
+                Rule::TextSpill,
+                id,
+                format!(
+                    "label squeezed to {}px; not even an ellipsis fits",
+                    round(el.rect.w)
+                ),
+            ));
+        }
+        return;
+    }
     let chars = el.text.chars().count();
     if el.lines >= 4
         && chars >= 8
         && chars as f64 / el.lines as f64 <= 3.0
-        && !el.text.contains(' ')
+        && el.lines > el.text.split_whitespace().count()
+        && !matches!(el.tag.as_str(), "pre" | "textarea")
     {
         hits.push(Hit::new(
             Rule::BrokenWrap,
@@ -807,39 +834,49 @@ fn text_fit(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         ));
         return;
     }
-    // Taffy ignores `min-width: max-content`, which would widen the box.
-    if page.ancestors(id).any(|a| page.els[a].style.grows) {
-        return;
-    }
-    const SLACK: f64 = 6.0;
-    let mut truncates = el.style.text_overflow == "ellipsis";
+    // Taffy ignores intrinsic minimum widths. They can prevent horizontal
+    // overflow, but not a fixed-height box cutting off the last line.
+    let mut check_y = true;
+    let mut check_x = el.style.text_overflow != "ellipsis"
+        && !page.ancestors(id).any(|a| page.els[a].style.grows);
     for at in std::iter::once(id).chain(page.ancestors(id)) {
         let holder = &page.els[at];
-        truncates |=
-            holder.style.text_overflow == "ellipsis" && holder.style.overflow_x != "visible";
-        if matches!(holder.style.overflow_x.as_str(), "auto" | "scroll") || truncates {
+        let bounds = holder.rect;
+        if bounds.w <= 2.0 || bounds.h <= 2.0 {
             return;
         }
-        let over = text.right() - holder.rect.right();
-        let hides = matches!(holder.style.overflow_x.as_str(), "hidden" | "clip");
-        // Screen-reader-only text is clipped to a pixel on purpose.
-        if holder.rect.w <= 2.0 || holder.rect.h <= 2.0 {
-            return;
+        let style = &holder.style;
+        let hides_x = matches!(style.overflow_x.as_str(), "hidden" | "clip");
+        let hides_y = matches!(style.overflow_y.as_str(), "hidden" | "clip");
+        check_x &= !matches!(style.overflow_x.as_str(), "auto" | "scroll")
+            && !(hides_x && style.text_overflow == "ellipsis");
+        let horizontal = check_x && (hides_x || holder.is_surface() || holder.tag == "body");
+        // Don't diagnose a fully hidden pane or intentional line clamp.
+        let vertical = check_y && hides_y && !style.line_clamp && text.intersect(bounds).is_some();
+        for (edge, over, check, hidden) in [
+            ("right", text.right() - bounds.right(), horizontal, hides_x),
+            ("left", bounds.x - text.x, horizontal, hides_x),
+            ("bottom", text.bottom() - bounds.bottom(), vertical, hides_y),
+            ("top", bounds.y - text.y, vertical, hides_y),
+        ] {
+            if check && over > 6.0 {
+                let how = if hidden { "is cut off" } else { "spills" };
+                hits.push(Hit::new(
+                    Rule::TextSpill,
+                    id,
+                    format!(
+                        "text {how} {}px past the {edge} edge of `{}`",
+                        round(over),
+                        holder.name()
+                    ),
+                ));
+                return;
+            }
         }
-        if over > SLACK && (hides || holder.is_surface() || holder.tag == "body") {
-            let how = if hides { "is cut off" } else { "spills" };
-            hits.push(Hit::new(
-                Rule::TextSpill,
-                id,
-                format!(
-                    "text {how} {}px past the right edge of `{}`",
-                    round(over),
-                    holder.name()
-                ),
-            ));
-            return;
-        }
-        if hides || !holder.in_flow() {
+        // Descendants can't spill past their own scroller or clipping box.
+        check_x &= style.overflow_x == "visible";
+        check_y &= style.overflow_y == "visible";
+        if !(check_x || check_y) || !holder.in_flow() {
             return;
         }
     }

@@ -118,6 +118,44 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        // A title can lose even the ellipsis beside a fixed-width action.
+        rule: Rule::TextSpill,
+        bad: "<div style='display:flex;width:100px'>
+              <span style='overflow:hidden;white-space:nowrap;text-overflow:ellipsis'>All Photos</span>
+              <button style='flex:0 0 100px'>Upload</button></div>",
+        good: &[
+            "<div style='display:flex'><span style='width:1px;height:1px;overflow:hidden'>Folders</span><button>Upload</button></div>",
+            "<div style='display:flex'><span style='display:none'>Folders</span><button>Upload</button></div>",
+            "<div style='display:flex'><span aria-hidden=true style='width:0;overflow:hidden'>Folders</span><button>Upload</button></div>",
+        ],
+    },
+    Case {
+        rule: Rule::TextSpill,
+        bad: "<p style='height:22px;line-height:20px;overflow:hidden'>Report<br>details</p>",
+        good: &[
+            "<p style='height:22px;line-height:20px;overflow:auto'>Report<br>details</p>",
+            "<style>p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;height:22px;line-height:20px;overflow:hidden}</style><p>Report<br>details</p>",
+            "<p style='line-clamp:1;height:22px;line-height:20px;overflow:hidden'>Report<br>details</p>",
+            "<div style='height:20px;overflow:hidden'><p style='position:absolute;top:10px'>Popup</p></div>",
+            "<div style='height:20px;overflow:hidden'><p style='margin-top:24px'>Hidden panel</p></div>",
+        ],
+    },
+    Case {
+        rule: Rule::TextSpill,
+        bad: "<div style='overflow:hidden'><p style='margin-left:-22px'>First label</p></div>",
+        good: &["<div style='overflow-x:auto'><p style='width:1200px'>Read all</p></div>"],
+    },
+    Case {
+        rule: Rule::TextSpill,
+        bad: "<div style='overflow:hidden'><p style='margin-top:-10px;line-height:24px'>Label</p></div>",
+        good: &["<p style='line-height:24px;height:24px;overflow:hidden'>Label</p>"],
+    },
+    Case {
+        rule: Rule::BrokenWrap,
+        bad: "<div style='width:10px;word-break:break-all'>Task Results</div>",
+        good: &["<pre>id\n12\n34\n56</pre>", "<div style='width:16px'>a b c d e f g h</div>"],
+    },
+    Case {
         rule: Rule::BrokenWrap,
         bad: "<div style='width:10px;word-break:break-all'>Dependencies</div>",
         good: &["<div style='width:200px'>Dependencies</div>"],
