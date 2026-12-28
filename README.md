@@ -64,8 +64,15 @@ gives far better coverage, because stories bring their own data.
 | `inset-mismatch` | Content that starts further in than its neighbours |
 | `stacked-padding` | Padding added inside an already padded surface |
 | `uneven-padding` | Clearly different space above and below one surface's content |
-| `empty-box` | A visible box with nothing in it |
-| `text-spill` | Text cut off by, or running out of, its container |
+| `empty-box` | Empty rows, frames or named status icons with no paint |
+| `text-spill` | Text cut off, spilling out or squeezed to almost no width |
+| `box-spill` | Boxes outside the viewport or controls escaping a frame |
+| `text-contrast` | Text below 3:1 contrast on a known solid background |
+| `unnamed-action` | An icon-only action with no apparent accessible name |
+| `peer-size` | Adjacent, similar controls with different font or SVG sizes |
+| `crowded-actions` | Overlapping controls or tiny buttons too close together |
+| `row-alignment` | A leading icon off-centre beside a single line of text |
+| `wrapped-action` | A lone action wrapping below a label that can truncate |
 | `broken-wrap` | Words broken into fragments by a column that is too narrow |
 | `text-overlap` | Text drawn over other text |
 | `row-outlier` | One row whose trailing control is out of line with the rest |
@@ -75,6 +82,17 @@ gives far better coverage, because stories bring their own data.
 with elevation or spacing, and never draw focus as a border. If your design uses outlined cards,
 select the other rules with `--only`. Removing a focus outline needs a visible replacement, such as
 a background change, or keyboard users lose their place.
+
+For example, a toolbar label with an ellipsis normally passes. If its
+neighbours squeeze it down to 0px, not even the ellipsis fits. To look for
+this and escaping controls on narrow screens:
+
+```bash
+togi check storybook-static --widths 390 --only text-spill,box-spill
+```
+
+A scrolling strip may contain wider items. If the strip itself spills off
+the page, togi reports the strip instead of every label it carries.
 
 ## Accept a finding
 
@@ -132,17 +150,36 @@ builds are private, so these figures cannot be reproduced from this repository:
 | `text-spill`, `text-overlap` | 8 | 0 | 3 |
 | Total | 166 | 8 (5%) | 15 (9%) |
 
-The rules were tuned on these same projects, so expect more false positives on a new one. The other
-six rules reported nothing there; they are covered by test fixtures only. How many defects togi
-misses has not been measured.
+That measurement covered the original 15 rules, tuned on the same projects.
+Six returned no findings. In that sample, 92% to 97% of boxes per Storybook
+landed within 2px of Chromium or within the drift from font metrics.
 
-Boxes landed within 2px of Chromium, or within the drift caused by different font metrics, for 92%
-to 97% of the elements sampled from each Storybook.
+A separate check of five Storybooks at 390px and 1280px covered 1,600
+story and width combinations, including 42 partial and two blank renders.
+The seven additional rules and the collapsed-label check produced these
+candidates after source grouping:
+
+| Check | Findings |
+| --- | ---: |
+| Collapsed labels | 6 |
+| `box-spill` | 3 |
+| `peer-size`, `unnamed-action` | 2 each |
+| `text-contrast`, `crowded-actions` | 1 each |
+| `row-alignment`, `wrapped-action` | 0 |
+
+These counts are not an accuracy estimate. Chromium confirmed the zero
+widths in the captured pages, but some story containers were themselves
+collapsed. Different SVG box sizes can also be deliberate. Neither sample
+measured how many defects togi misses.
 
 ## Limits
 
-- togi sees geometry and computed styles, not taste. Hierarchy, wording and colour harmony still
-  need a person.
+- Check the rendered story before deciding whether to change a layout.
+  In particular, wrapping and icon sizes may be intentional.
+- The name and contrast rules are heuristics, not an accessibility audit.
+  A label reference can exist but point to empty content. Contrast checks
+  skip uncertain backgrounds and can miss inline text. Text strokes and
+  hidden content that the layout engine ignores can cause false alarms.
 - JavaScript that positions elements by measuring them, as popovers, virtual lists and charts do,
   receives zeros. Their contents are checked but their position may be wrong.
 - Focus checks model keyboard navigation. They match `:focus-visible` as
