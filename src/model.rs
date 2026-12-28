@@ -97,6 +97,7 @@ pub struct Style {
     /// Gap after a leading max-content track, including through column subgrids.
     pub icon_track_gap: Option<f64>,
     pub text_align: String,
+    pub font_size: f64,
     pub overflow_x: String,
     pub overflow_y: String,
     pub text_overflow: String,
@@ -139,6 +140,7 @@ pub struct El {
     /// A potential name from markup, not counting this element's text.
     pub name_hint: bool,
     pub disabled: bool,
+    pub has_popup: bool,
     pub rect: Rect,
     pub style: Style,
     /// Union of the element's own line boxes, trimmed of trailing whitespace.

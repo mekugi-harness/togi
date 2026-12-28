@@ -3,6 +3,7 @@
 
 mod bounds;
 mod contrast;
+mod peers;
 
 use crate::model::{El, Page, Rect, Side};
 use std::collections::HashSet;
@@ -26,10 +27,11 @@ pub enum Rule {
     TextOverlap,
     RowOutlier,
     BoxSpill,
+    PeerSize,
     PageScroll,
 }
 
-pub const RULES: [Rule; 18] = [
+pub const RULES: [Rule; 19] = [
     Rule::FocusBorder,
     Rule::StrayDivider,
     Rule::DoubleDivider,
@@ -47,6 +49,7 @@ pub const RULES: [Rule; 18] = [
     Rule::TextOverlap,
     Rule::RowOutlier,
     Rule::BoxSpill,
+    Rule::PeerSize,
     Rule::PageScroll,
 ];
 
@@ -70,6 +73,7 @@ impl Rule {
             Rule::TextOverlap => "text-overlap",
             Rule::RowOutlier => "row-outlier",
             Rule::BoxSpill => "box-spill",
+            Rule::PeerSize => "peer-size",
             Rule::PageScroll => "page-scroll",
         }
     }
@@ -109,6 +113,7 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     let empty = wanted(Rule::EmptyBox);
     let bounds = wanted(Rule::BoxSpill);
     let rows = wanted(Rule::RowOutlier);
+    let peers = wanted(Rule::PeerSize);
     let borders = [Rule::NestedBorder, Rule::BorderStack, Rule::BorderBox]
         .into_iter()
         .any(&wanted);
@@ -160,6 +165,9 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
         }
         if rows {
             row_outlier(page, id, &mut hits);
+        }
+        if peers {
+            hits.extend(peers::check(page, id));
         }
     }
     hits.retain(|hit| wanted(hit.rule));

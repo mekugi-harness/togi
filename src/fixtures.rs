@@ -286,6 +286,34 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        rule: Rule::PeerSize,
+        bad: "<div style='display:flex;gap:4px'>
+              <button class=tool><svg width=14 height=14></svg></button>
+              <button class=tool><svg width=18 height=18></svg></button></div>",
+        good: &[
+            "<div style='display:flex;gap:4px'>
+             <button><svg width=16 height=16></svg></button>
+             <button><svg width=16 height=16></svg></button></div>",
+            "<div style='display:flex'><button style='font-size:12px'>Today</button>
+             <button style='font-size:16px;background:blue'>Create event</button></div>",
+            "<div style='display:flex;gap:80px'><button style='font-size:12px'>Help</button>
+             <button style='font-size:16px'>Sign in</button></div>",
+            "<div style='display:flex;flex-direction:column'>
+             <button style='font-size:16px'>Start</button>
+             <button style='font-size:12px'>Advanced</button></div>",
+            "<div style='display:flex'><button aria-haspopup=menu style='font-size:12px'>More</button>
+             <button style='font-size:16px'>Send</button></div>",
+            "<div style='display:flex'><button class=tool><svg width=16 height=16></svg></button>
+             <button class=tool><svg width=12 height=12></svg>Filters</button></div>",
+            "<div style='display:flex'><button class=tool><svg width=16 height=16></svg>Search</button>
+             <button class=tool>Options<svg width=12 height=12></svg></button></div>",
+            "<div style='display:flex'><button style='display:flex;font-size:12px'>
+             <span style='font-size:14px'>Inbox</span><span>2</span></button>
+             <button style='display:flex;font-size:14px'>
+             <span>Sent</span><span>7</span></button></div>",
+        ],
+    },
+    Case {
         rule: Rule::PageScroll,
         bad: "<header style='height:80px'>Bar</header><div style='height:100vh;overflow-y:auto'><p>Pane</p></div>",
         good: &[
@@ -381,6 +409,53 @@ fn reports_the_icon_owner_without_counting_unavailable_labels() {
         let hits = findings(&checker, body);
         assert_eq!(hits.len(), 1, "{body}");
         assert_eq!(hits[0].element, owner);
+    }
+}
+
+#[test]
+fn compares_picker_labels_across_different_trigger_components() {
+    let checker = checker(&[Rule::PeerSize]);
+    let pickers = |size, icon| {
+        let body = format!(
+            "<style>div,button{{display:flex;align-items:center;gap:4px}}
+             button{{height:32px;font-size:14px;background:none;border:none}}
+             .profile{{font-size:{size}px}}</style>
+             <div><button class=profile role=combobox aria-haspopup=listbox>
+             <span style='position:absolute'>Profile:</span><span>juniper (juniper-quick)</span>
+             <svg width=14 height=14></svg></button>
+             <button class=model aria-haspopup=dialog><span><img width=14 height=14></span>
+             <span>Sprout Quick Edition</span><span>medium</span>
+             <span><svg width={icon} height={icon}></svg></span></button></div>"
+        );
+        findings(&checker, &body)
+    };
+    let hits = pickers(12, 14);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].element, "button.profile");
+    assert!(hits[0].message.contains("12px"));
+    assert!(hits[0].message.contains("14px"));
+    let hits = pickers(14, 16);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].message.contains("icon"));
+    assert!(pickers(14, 14).is_empty());
+}
+
+#[test]
+fn reports_the_mismatched_label_just_once() {
+    let checker = checker(&[Rule::PeerSize]);
+    for (position, label) in [(1, "Overview"), (2, "Details"), (3, "History")] {
+        let body = format!(
+            "<style>.tab{{display:flex;height:32px;font-size:14px}}
+             .tab:nth-child({position}) span{{font-size:12px}}
+             </style><div style='display:flex'>
+             <button class=tab><span>Overview</span></button>
+             <button class=tab><span>Details</span></button>
+             <button class=tab><span>History</span></button></div>"
+        );
+        let hits = findings(&checker, &body);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].text, label);
+        assert_eq!(hits[0].count, 1);
     }
 }
 

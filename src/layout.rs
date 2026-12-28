@@ -358,6 +358,7 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
         float: get("float"),
         flex_direction: get("flex-direction"),
         text_align: get("text-align"),
+        font_size: px(&get("font-size")),
         overflow_x: get("overflow-x"),
         overflow_y: get("overflow-y"),
         text_overflow: get("text-overflow"),
@@ -565,6 +566,10 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             name_hint: name_hint(doc, node, &tag),
             disabled: data.has_attr(blitz_dom::local_name!("disabled"))
                 || attr("aria-disabled").eq_ignore_ascii_case("true"),
+            has_popup: matches!(
+                attr("aria-haspopup").as_str(),
+                "true" | "menu" | "listbox" | "tree" | "grid" | "dialog"
+            ),
             rect,
             style,
             text_rect: text_box.map(|t| t.0.moved(shift)),
