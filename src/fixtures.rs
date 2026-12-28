@@ -405,6 +405,22 @@ fn reports_the_escaping_box_once_not_its_labels() {
 }
 
 #[test]
+fn distinguishes_a_truncating_subgrid_label_from_a_clipped_box() {
+    let checker = checker(&[Rule::TextSpill]);
+    let check = |sizing| {
+        findings(&checker, &format!(
+            "<style>section{{display:grid;grid-template-columns:subgrid}}</style>
+             <main style='width:144px;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr)'>
+             <section><section><div style='min-width:0'>
+             <span style='display:inline-block;{sizing};white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>folder/subfolder/with-a-very-long-name/image.png</span>
+             </div></section></section></main>"
+        ))
+    };
+    assert_eq!(check("width:310px").len(), 1);
+    assert!(check("max-width:100%").is_empty());
+}
+
+#[test]
 fn compares_labels_even_when_the_leading_icons_align() {
     let checker = checker(&[Rule::InsetMismatch]);
     let check = |gap, size, layout: &str| {

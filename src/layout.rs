@@ -330,20 +330,23 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
     let display = get("display");
     // Blitz lays out subgrids as independent grids. The shorthand retains
     // the computed track list even when the longhand returns used widths.
-    let icon_track_gap = if display.ends_with("grid") {
+    let (column_subgrid, icon_track_gap) = if display.ends_with("grid") {
         let template = get("grid-template");
         let columns = template.rsplit_once(" / ").map(|(_, cols)| cols);
         let gap = get("column-gap");
-        match columns {
+        let icon_gap = match columns {
             Some(cols) if cols.starts_with("max-content ") => Some(px(&gap)),
             Some("subgrid") => parent.and_then(|p| p.icon_track_gap).map(|inherited| {
                 if gap == "normal" { inherited } else { px(&gap) }
             }),
             _ => None,
-        }
+        };
+        (columns == Some("subgrid"), icon_gap)
     } else {
-        None
+        (false, None)
     };
+    let text_overflow = get("text-overflow");
+    let overflow_x = get("overflow-x");
     let box_shadow = get("box-shadow");
     let background = try_parse_color(&get("background-color"));
     let opacity: f32 = get("opacity").parse().unwrap_or(1.0);
@@ -354,15 +357,19 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
             || !matches!(get("line-clamp").as_str(), "" | "none"),
         display,
         icon_track_gap,
+        column_subgrid,
         position: get("position"),
         float: get("float"),
         flex_direction: get("flex-direction"),
         flex_wrap: get("flex-wrap") == "wrap",
         text_align: get("text-align"),
         font_size: px(&get("font-size")),
-        overflow_x: get("overflow-x"),
+        capped_ellipsis: text_overflow == "ellipsis"
+            && matches!(overflow_x.as_str(), "hidden" | "clip")
+            && get("max-width") == "100%",
+        overflow_x,
         overflow_y: get("overflow-y"),
-        text_overflow: get("text-overflow"),
+        text_overflow,
         grows: get("min-width").ends_with("-content"),
         cursor: get("cursor"),
         // Treats a hidden or fully transparent ancestor as hiding its subtree.

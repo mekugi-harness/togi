@@ -987,6 +987,21 @@ fn text_fit(page: &Page, id: usize, spills: &HashSet<usize>, hits: &mut Vec<Hit>
         let hides_y = matches!(style.overflow_y.as_str(), "hidden" | "clip");
         check_x &= !matches!(style.overflow_x.as_str(), "auto" | "scroll")
             && !(hides_x && style.text_overflow == "ellipsis");
+        // Blitz gives nested subgrids independent tracks. If the grid
+        // grew past its parent, a line containing only a width-capped
+        // ellipsis can appear to spill even though the label shrinks.
+        if check_x
+            && style.column_subgrid
+            && let Some(parent) = holder.parent
+            && page.els[parent].style.column_subgrid
+            && bounds.w > page.els[parent].rect.w + 1.0
+            && el.text.is_empty()
+            && page
+                .only_flow_child(id)
+                .is_some_and(|child| page.els[child].style.capped_ellipsis)
+        {
+            check_x = false;
+        }
         let horizontal = check_x && (hides_x || holder.is_surface() || holder.tag == "body");
         // Don't diagnose a fully hidden pane or intentional line clamp.
         let vertical = check_y && hides_y && !style.line_clamp && text.intersect(bounds).is_some();

@@ -97,11 +97,14 @@ pub struct Style {
     pub flex_wrap: bool,
     /// Gap after a leading max-content track, including through column subgrids.
     pub icon_track_gap: Option<f64>,
+    pub column_subgrid: bool,
     pub text_align: String,
     pub font_size: f64,
     pub overflow_x: String,
     pub overflow_y: String,
     pub text_overflow: String,
+    /// An ellipsized box sized to stay within its containing block.
+    pub capped_ellipsis: bool,
     pub line_clamp: bool,
     pub cursor: String,
     /// Has an intrinsic `min-width`, so it always fits its content.
