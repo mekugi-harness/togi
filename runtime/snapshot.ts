@@ -94,9 +94,10 @@ Node.prototype.appendChild = function (this: Node, child: any) {
 	return result;
 } as typeof append;
 
-// Drawing calls succeed and paint nothing; the canvas keeps its layout box.
+// Drawing calls paint nothing. Estimate text by display cells, not UTF-16
+// units: a full-width character needs about twice the space of Latin text.
 const pen: any = new Proxy(function () {}, {
-	get: (_, key) => (key === 'measureText' ? (text: string) => ({ width: String(text).length * 7 }) : key === Symbol.toPrimitive ? () => 0 : pen),
+	get: (_, key) => (key === 'measureText' ? (text: string) => ({ width: Bun.stringWidth(String(text)) * 7 }) : key === Symbol.toPrimitive ? () => 0 : pen),
 	set: () => true,
 	apply: () => pen,
 });
