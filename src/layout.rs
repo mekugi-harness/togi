@@ -8,6 +8,7 @@ use blitz_traits::shell::{ColorScheme, Viewport};
 use cssparser::{Parser, Token};
 use data_url::DataUrl;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -312,6 +313,7 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
     };
     let box_shadow = get("box-shadow");
     let opacity: f32 = get("opacity").parse().unwrap_or(1.0);
+    let visibility_hidden = get("visibility") != "visible";
     Style {
         // Servo does not expose the legacy -webkit-line-clamp shorthand.
         line_clamp: matches!(display.as_str(), "-webkit-box" | "-webkit-inline-box")
@@ -328,9 +330,8 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
         grows: get("min-width").ends_with("-content"),
         cursor: get("cursor"),
         // Treats a hidden or fully transparent ancestor as hiding its subtree.
-        visible: get("visibility") == "visible"
-            && opacity > 0.02
-            && parent.is_none_or(|p| p.visible),
+        visibility_hidden,
+        visible: !visibility_hidden && opacity > 0.02 && parent.is_none_or(|p| p.visible),
         background: parse_color(&get("background-color")),
         background_image: get("background-image") != "none",
         shadow: painted_layers(&box_shadow, false)
@@ -407,8 +408,37 @@ fn shift(node: &Node) -> (f64, f64) {
     })
 }
 
+fn name_hint(doc: &BaseDocument, node: &Node, tag: &str) -> bool {
+    let supplied = |attr: &str| node.attr(attr.into()).is_some_and(|s| !s.trim().is_empty());
+    if supplied("aria-label") || supplied("title") || tag == "img" && supplied("alt") {
+        return true;
+    }
+    // A reference can name the control even when its target is hidden.
+    // Don't follow chains or count a self-reference.
+    if node.attr("aria-labelledby".into()).is_some_and(|ids| {
+        ids.split_whitespace()
+            .filter_map(|id| doc.get_element_by_id(id))
+            .any(|target| target != node.id)
+    }) {
+        return true;
+    }
+    // Extraction treats SVGs as leaves, so check their title here.
+    tag == "svg"
+        && node
+            .children
+            .iter()
+            .filter_map(|id| doc.get_node(*id))
+            .any(|child| {
+                child
+                    .element_data()
+                    .is_some_and(|data| &*data.name.local == "title")
+                    && !child.text_content().trim().is_empty()
+            })
+}
+
 fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeId>) {
     let mut els: Vec<El> = vec![];
+    let mut labelled = HashSet::new();
     let mut nodes = vec![];
     let canvas = if dark {
         Rgba([0.07, 0.07, 0.07, 1.0])
@@ -468,6 +498,14 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             .collect::<Vec<_>>()
             .join(" ");
         let hidden = style.display == "none";
+        let aria_hidden = attr("aria-hidden") == "true";
+        if tag == "label"
+            && let Some(target) = node
+                .attr("for".into())
+                .and_then(|id| doc.get_element_by_id(id))
+        {
+            labelled.insert(target);
+        }
         let at = els.len();
         els.push(El {
             parent,
@@ -483,7 +521,12 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             focusable: node.is_focussable()
                 && attr("tabindex") != "-1"
                 && attr("disabled").is_empty(),
-            aria_hidden: attr("aria-hidden") == "true",
+            aria_hidden,
+            name_hidden: aria_hidden
+                || node.attr("inert".into()).is_some()
+                || parent.is_some_and(|p| els[p].name_hidden),
+            link: tag == "a" && node.attr("href".into()).is_some(),
+            name_hint: name_hint(doc, node, &tag),
             rect,
             style,
             text_rect: text_box.map(|t| t.0.moved(shift)),
@@ -507,6 +550,14 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             .chain(node.after())
             .collect();
         stack.extend(kids.into_iter().rev().map(|child| (child, Some(at))));
+    }
+    // An explicit label can come after the button it names.
+    if !labelled.is_empty() {
+        for (el, node) in els.iter_mut().zip(&nodes) {
+            if el.tag == "button" && labelled.contains(node) {
+                el.name_hint = true;
+            }
+        }
     }
     let viewport = Rect {
         x: 0.0,

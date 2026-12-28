@@ -17,6 +17,7 @@ pub enum Rule {
     InsetMismatch,
     StackedPadding,
     UnevenPadding,
+    UnnamedAction,
     EmptyBox,
     TextSpill,
     BrokenWrap,
@@ -26,7 +27,7 @@ pub enum Rule {
     PageScroll,
 }
 
-pub const RULES: [Rule; 16] = [
+pub const RULES: [Rule; 17] = [
     Rule::FocusBorder,
     Rule::StrayDivider,
     Rule::DoubleDivider,
@@ -36,6 +37,7 @@ pub const RULES: [Rule; 16] = [
     Rule::InsetMismatch,
     Rule::StackedPadding,
     Rule::UnevenPadding,
+    Rule::UnnamedAction,
     Rule::EmptyBox,
     Rule::TextSpill,
     Rule::BrokenWrap,
@@ -57,6 +59,7 @@ impl Rule {
             Rule::InsetMismatch => "inset-mismatch",
             Rule::StackedPadding => "stacked-padding",
             Rule::UnevenPadding => "uneven-padding",
+            Rule::UnnamedAction => "unnamed-action",
             Rule::EmptyBox => "empty-box",
             Rule::TextSpill => "text-spill",
             Rule::BrokenWrap => "broken-wrap",
@@ -97,6 +100,7 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     // over a border stack even when only the latter is requested.
     let dividers = wanted(Rule::StrayDivider);
     let insets = wanted(Rule::InsetMismatch);
+    let names = wanted(Rule::UnnamedAction);
     let empty = wanted(Rule::EmptyBox);
     let bounds = wanted(Rule::BoxSpill);
     let rows = wanted(Rule::RowOutlier);
@@ -139,6 +143,9 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
         }
         if spacing {
             padding(page, id, &mut hits);
+        }
+        if names {
+            unnamed_action(page, id, &mut hits);
         }
         if empty {
             empty_box(page, id, &mut hits);
@@ -763,6 +770,55 @@ fn padding(page: &Page, id: usize, hits: &mut Vec<Hit>) {
                 round(above),
                 round(below)
             ),
+        ));
+    }
+}
+
+/// Look for positive evidence of an icon and no plausible name. Tabs with
+/// roving tabindex still need a name even when they're not in the tab order.
+fn unnamed_action(page: &Page, id: usize, hits: &mut Vec<Hit>) {
+    let el = &page.els[id];
+    let action = |el: &El| {
+        el.tag == "button"
+            || el.link
+            || matches!(el.role.as_str(), "button" | "link" | "tab" | "menuitem")
+    };
+    if !action(el)
+        || el.name_hidden
+        || el.tag == "button" && page.ancestors(id).any(|at| page.els[at].tag == "label")
+    {
+        return;
+    }
+    let mut icon = false;
+    let mut stack = vec![id];
+    while let Some(at) = stack.pop() {
+        let inner = &page.els[at];
+        if inner.style.display == "none" {
+            continue;
+        }
+        // A nested action owns its icon, not the surrounding control.
+        if id != at && action(inner) {
+            return;
+        }
+        // A decorative (aria-hidden) icon still paints, and clipped text
+        // can still name the control even when it has no visible ink.
+        if !inner.name_hidden
+            && !inner.style.visibility_hidden
+            && (inner.name_hint || !inner.text.is_empty())
+        {
+            return;
+        }
+        icon |= matches!(inner.tag.as_str(), "svg" | "img")
+            && inner.shown()
+            && inner.rect.w <= ICON
+            && inner.rect.h <= ICON;
+        stack.extend(&inner.children);
+    }
+    if icon {
+        hits.push(Hit::new(
+            Rule::UnnamedAction,
+            id,
+            "icon-only action has no accessible name; add aria-label or screen-reader text".into(),
         ));
     }
 }

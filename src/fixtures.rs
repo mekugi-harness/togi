@@ -105,6 +105,28 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        rule: Rule::UnnamedAction,
+        bad: "<button role=tab tabindex=-1><svg aria-hidden=true width=16 height=16></svg><span style='display:none'>Photos</span></button>",
+        good: &[
+            "<button role=tab tabindex=-1><svg aria-hidden=true width=16 height=16></svg><span style='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'>Photos</span></button>",
+            "<button><svg width=16 height=16><title>Photos</title></svg></button>",
+            "<button aria-label=Photos><svg width=16 height=16></svg></button>",
+            "<button title=Photos><svg width=16 height=16></svg></button>",
+            "<button aria-labelledby='this photos' id=this><svg width=16 height=16></svg></button><span hidden id=photos>Photos</span>",
+            "<button id=photos><svg width=16 height=16></svg></button><label for=photos>Photos</label>",
+            "<label>Photos<button><svg width=16 height=16></svg></button></label>",
+            "<a href='/'><img width=16 height=16 alt=Photos></a>",
+            "<span role=button><svg width=16 height=16></svg><span><b>Photos</b></span></span>",
+            "<div aria-hidden=true><button><svg width=16 height=16></svg></button></div>",
+            "<button><svg style='display:none' width=16 height=16></svg></button>",
+            "<a><svg width=16 height=16></svg></a>",
+            "<button><span style='opacity:0'>Photos</span><svg width=16 height=16></svg></button>",
+            "<button><svg width=16 height=16 aria-label=Photos></svg></button>",
+            "<div inert><button><svg width=16 height=16></svg></button></div>",
+            "<button><img width=128 height=128 alt=''></button>",
+        ],
+    },
+    Case {
         rule: Rule::EmptyBox,
         bad: "<div style='border:1px solid #555;height:40px'></div>",
         good: &["<div contenteditable=true><ul><li style='height:20px'></li></ul></div>"],
@@ -286,6 +308,33 @@ fn compares_labels_even_when_the_leading_icons_align() {
     assert!(check(8, 14, grid).is_empty());
     assert!(check(12, 20, grid).is_empty());
     assert!(check(12, 14, "display:block").is_empty());
+}
+
+#[test]
+fn reports_the_icon_owner_without_counting_unavailable_labels() {
+    let checker = checker(&[Rule::UnnamedAction]);
+    for (body, owner) in [
+        (
+            "<a href='/' aria-label=' '><span><img width=16 height=16 alt=''></span></a>",
+            "a",
+        ),
+        (
+            "<div role=tab id=video aria-labelledby='video missing'><svg width=16 height=16></svg></div>",
+            "div",
+        ),
+        (
+            "<span role=button><b aria-hidden=true><svg width=16 height=16><title>Photos</title></svg></b></span>",
+            "span",
+        ),
+        (
+            "<div role=menuitem><button><svg width=16 height=16></svg><span style='visibility:hidden'>Photos</span></button></div>",
+            "button",
+        ),
+    ] {
+        let hits = findings(&checker, body);
+        assert_eq!(hits.len(), 1, "{body}");
+        assert_eq!(hits[0].element, owner);
+    }
 }
 
 #[test]

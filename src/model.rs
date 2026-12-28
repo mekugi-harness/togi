@@ -104,6 +104,8 @@ pub struct Style {
     pub cursor: String,
     /// Has an intrinsic `min-width`, so it always fits its content.
     pub grows: bool,
+    /// Unlike visual paint, a name can come from fully transparent text.
+    pub visibility_hidden: bool,
     pub visible: bool,
     pub background: Rgba,
     pub background_image: bool,
@@ -128,6 +130,11 @@ pub struct El {
     pub editable: bool,
     pub focusable: bool,
     pub aria_hidden: bool,
+    /// This element or an ancestor is aria-hidden or inert.
+    pub name_hidden: bool,
+    pub link: bool,
+    /// A potential name from markup, not counting this element's text.
+    pub name_hint: bool,
     pub rect: Rect,
     pub style: Style,
     /// Union of the element's own line boxes, trimmed of trailing whitespace.
