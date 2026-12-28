@@ -1,0 +1,30 @@
+diff --git a/lib/match-media/MediaQueryList.js b/lib/match-media/MediaQueryList.js
+--- a/lib/match-media/MediaQueryList.js
++++ b/lib/match-media/MediaQueryList.js
+@@ -87,7 +87,7 @@
+     addEventListener(type, listener) {
+         super.addEventListener(type, listener);
+         if (type === 'change') {
+-            let matchesState = false;
++            let matchesState = this.matches;
+             const resizeListener = () => {
+                 const matches = this.matches;
+                 if (matches !== matchesState) {
+diff --git a/lib/nodes/html-html-element/HTMLHtmlElement.js b/lib/nodes/html-html-element/HTMLHtmlElement.js
+--- a/lib/nodes/html-html-element/HTMLHtmlElement.js
++++ b/lib/nodes/html-html-element/HTMLHtmlElement.js
+@@ -5,5 +5,13 @@
+  * @see https://developer.mozilla.org/en-US/docs/Web/API/HTMLHtmlElement
+  */
+ export default class HTMLHtmlElement extends HTMLElement {
++    get clientWidth() {
++        const view = this.ownerDocument.defaultView;
++        return view?.document.documentElement === this ? view.innerWidth : super.clientWidth;
++    }
++    get clientHeight() {
++        const view = this.ownerDocument.defaultView;
++        return view?.document.documentElement === this ? view.innerHeight : super.clientHeight;
++    }
+ }
+ //# sourceMappingURL=HTMLHtmlElement.js.map
+\ No newline at end of file

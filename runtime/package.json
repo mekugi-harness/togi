@@ -6,6 +6,9 @@
     "happy-dom": "21.0.4",
     "@happy-dom/global-registrator": "21.0.4"
   },
+  "patchedDependencies": {
+    "happy-dom@21.0.4": "patches/happy-dom@21.0.4.patch"
+  },
   "scripts": {
     "build": "bun build snapshot.ts --target=bun --minify --outfile=dist/snapshot.js",
     "check": "bunx tsc --noEmit"
