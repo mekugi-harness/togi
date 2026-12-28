@@ -1,7 +1,10 @@
 //! Rules over the box model. Each one reports the element that would change in
 //! a fix, plus the measurement that triggered it.
 
+mod bounds;
+
 use crate::model::{El, Page, Rect, Side};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Rule {
@@ -19,10 +22,11 @@ pub enum Rule {
     BrokenWrap,
     TextOverlap,
     RowOutlier,
+    BoxSpill,
     PageScroll,
 }
 
-pub const RULES: [Rule; 15] = [
+pub const RULES: [Rule; 16] = [
     Rule::FocusBorder,
     Rule::StrayDivider,
     Rule::DoubleDivider,
@@ -37,6 +41,7 @@ pub const RULES: [Rule; 15] = [
     Rule::BrokenWrap,
     Rule::TextOverlap,
     Rule::RowOutlier,
+    Rule::BoxSpill,
     Rule::PageScroll,
 ];
 
@@ -57,6 +62,7 @@ impl Rule {
             Rule::BrokenWrap => "broken-wrap",
             Rule::TextOverlap => "text-overlap",
             Rule::RowOutlier => "row-outlier",
+            Rule::BoxSpill => "box-spill",
             Rule::PageScroll => "page-scroll",
         }
     }
@@ -92,6 +98,7 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     let dividers = wanted(Rule::StrayDivider);
     let insets = wanted(Rule::InsetMismatch);
     let empty = wanted(Rule::EmptyBox);
+    let bounds = wanted(Rule::BoxSpill);
     let rows = wanted(Rule::RowOutlier);
     let borders = [Rule::NestedBorder, Rule::BorderStack, Rule::BorderBox]
         .into_iter()
@@ -99,6 +106,16 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
     let spacing = wanted(Rule::StackedPadding) || wanted(Rule::UnevenPadding);
     let text = wanted(Rule::TextSpill) || wanted(Rule::BrokenWrap);
     let mut hits = vec![];
+    // An escaping box explains the labels it carries out with it. Find
+    // these boundaries first, including inline boxes in a parent's line.
+    if bounds {
+        for (id, el) in page.els.iter().enumerate() {
+            if el.shown() && !matches!(el.tag.as_str(), "html" | "body") {
+                bounds::check(page, id, &mut hits);
+            }
+        }
+    }
+    let spills: HashSet<_> = hits.iter().map(|hit| hit.el).collect();
     for id in 0..page.els.len() {
         let el = &page.els[id];
         if el.tag == "html" || el.tag == "body" || !el.style.visible {
@@ -106,7 +123,7 @@ pub fn check(page: &Page, wanted: impl Fn(Rule) -> bool) -> Vec<Hit> {
         }
         // A squeezed label can have text layout but no visible box.
         if text && el.rect.h > 2.0 {
-            text_fit(page, id, &mut hits);
+            text_fit(page, id, &spills, &mut hits);
         }
         if !el.shown() {
             continue;
@@ -788,10 +805,13 @@ fn empty_box(page: &Page, id: usize, hits: &mut Vec<Hit>) {
 }
 
 /// Text that leaves its box, is cut without an ellipsis, or wraps into a column.
-fn text_fit(page: &Page, id: usize, hits: &mut Vec<Hit>) {
+fn text_fit(page: &Page, id: usize, spills: &HashSet<usize>, hits: &mut Vec<Hit>) {
     let el = &page.els[id];
     let Some(text) = el.text_rect else { return };
-    if el.aria_hidden || page.ancestors(id).any(|a| page.els[a].aria_hidden) {
+    if el.aria_hidden
+        || bounds::concealed(page, id)
+        || el.text.is_empty() && el.children.iter().any(|kid| spills.contains(kid))
+    {
         return;
     }
     if el.rect.w <= 2.0 {
@@ -853,30 +873,28 @@ fn text_fit(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         let horizontal = check_x && (hides_x || holder.is_surface() || holder.tag == "body");
         // Don't diagnose a fully hidden pane or intentional line clamp.
         let vertical = check_y && hides_y && !style.line_clamp && text.intersect(bounds).is_some();
-        for (edge, over, check, hidden) in [
-            ("right", text.right() - bounds.right(), horizontal, hides_x),
-            ("left", bounds.x - text.x, horizontal, hides_x),
-            ("bottom", text.bottom() - bounds.bottom(), vertical, hides_y),
-            ("top", bounds.y - text.y, vertical, hides_y),
-        ] {
-            if check && over > 6.0 {
-                let how = if hidden { "is cut off" } else { "spills" };
-                hits.push(Hit::new(
-                    Rule::TextSpill,
-                    id,
-                    format!(
-                        "text {how} {}px past the {edge} edge of `{}`",
-                        round(over),
-                        holder.name()
-                    ),
-                ));
-                return;
-            }
+        if let Some((edge, over)) = bounds::excess(text, bounds, horizontal, vertical) {
+            let hidden = if matches!(edge, "left" | "right") {
+                hides_x
+            } else {
+                hides_y
+            };
+            let how = if hidden { "is cut off" } else { "spills" };
+            hits.push(Hit::new(
+                Rule::TextSpill,
+                id,
+                format!(
+                    "text {how} {}px past the {edge} edge of `{}`",
+                    round(over),
+                    holder.name()
+                ),
+            ));
+            return;
         }
         // Descendants can't spill past their own scroller or clipping box.
         check_x &= style.overflow_x == "visible";
         check_y &= style.overflow_y == "visible";
-        if !(check_x || check_y) || !holder.in_flow() {
+        if !(check_x || check_y) || !holder.in_flow() || spills.contains(&at) {
             return;
         }
     }

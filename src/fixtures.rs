@@ -126,6 +126,9 @@ const CASES: &[Case] = &[
         good: &[
             "<div style='display:flex'><span style='width:1px;height:1px;overflow:hidden'>Folders</span><button>Upload</button></div>",
             "<div style='display:flex'><span style='display:none'>Folders</span><button>Upload</button></div>",
+            "<div style='width:0;overflow:hidden'><div style='display:flex'>
+             <span style='overflow:hidden;white-space:nowrap;text-overflow:ellipsis'>Folders</span>
+             <button>Upload</button></div></div>",
             "<div style='display:flex'><span aria-hidden=true style='width:0;overflow:hidden'>Folders</span><button>Upload</button></div>",
         ],
     },
@@ -173,6 +176,47 @@ const CASES: &[Case] = &[
         ],
     },
     Case {
+        rule: Rule::BoxSpill,
+        bad: "<div class=card style='display:flex;width:120px'>
+              <button style='flex:0 0 80px'>Select</button>
+              <button style='flex:0 0 80px'>Delete</button></div>",
+        good: &[
+            "<div class=card style='display:flex;flex-wrap:wrap;width:120px'>
+             <button style='flex:0 0 80px'>Select</button>
+             <button style='flex:0 0 80px'>Delete</button></div>",
+            "<div class=card style='width:120px;overflow:auto'><button style='width:160px'>Select</button></div>",
+            "<div class=card style='width:120px'><button style='position:absolute;left:95px'>Popover</button></div>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
+        bad: "<section style='height:40px;overflow:hidden'><button style='height:64px'>Submit</button></section>",
+        good: &[
+            "<section style='height:40px;overflow:auto'><button style='height:64px'>Submit</button></section>",
+            "<div aria-hidden=true style='overflow:hidden;width:100px'><button style='width:130px'>Item</button></div>",
+            "<div style='width:0;overflow:hidden'>
+             <div class=card style='width:48px'><button style='width:100px'>Item</button></div></div>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
+        bad: "<button style='display:flex;width:60px;height:60px'><img width=60 height=120></button>",
+        good: &[
+            "<button style='overflow:hidden;width:60px;height:60px'><img width=60 height=120></button>",
+            "<button style='width:60px;height:60px'><img width=50 height=50></button>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
+        bad: "<div><table style='width:980px'><tr><td>Wide</td></tr></table></div>",
+        good: &[
+            "<div style='overflow-x:auto'><table style='width:980px'><tr><td>Wide</td></tr></table></div>",
+            "<div style='overflow:hidden'><img width=1200 height=200></div>",
+            "<div style='width:980px' hidden>Off</div>",
+            "<div style='position:fixed;left:-960px;width:960px'>Drawer</div>",
+        ],
+    },
+    Case {
         rule: Rule::PageScroll,
         bad: "<header style='height:80px'>Bar</header><div style='height:100vh;overflow-y:auto'><p>Pane</p></div>",
         good: &[
@@ -198,6 +242,21 @@ fn checker(only: &[Rule]) -> Checker<'_> {
         dark: true,
         only,
         fonts: blitz_dom::FontContext::default(),
+    }
+}
+
+#[test]
+fn reports_the_escaping_box_once_not_its_labels() {
+    for body in [
+        "<div style='width:80px;overflow:hidden'><button style='display:flex;width:150px'>
+        <span style='margin-left:90px'>Delete</span></button></div>",
+        "<div style='height:30px;overflow:hidden'><button style='height:90px'>Edit</button></div>",
+        "<div style='display:flex;width:1000px;justify-content:end'><span>Last</span></div>",
+    ] {
+        let hits = findings(&checker(&[Rule::TextSpill, Rule::BoxSpill]), body);
+        assert_eq!(hits.len(), 1, "{body}");
+        assert_eq!(hits[0].rule, "box-spill");
+        assert_eq!(findings(&checker(&[Rule::TextSpill]), body).len(), 1);
     }
 }
 
