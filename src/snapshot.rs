@@ -298,6 +298,7 @@ mod tests {
             const [text, box] = document.querySelectorAll('input');
             text.value = 'after';
             box.checked = true;
+            document.body.style.height = '100dvh';
             document.querySelector('textarea').value = 'one & two';
             new MutationObserver(() => document.querySelector('p').textContent = 'Mutated')
               .observe(text, {attributes: true});
@@ -327,6 +328,7 @@ mod tests {
             assert!(html.contains(r#"data-wrap="語音轉錄與翻譯""#), "{html}");
             assert!(html.contains(r#"value="after""#));
             assert!(html.contains("checked"));
+            assert!(html.contains("height: 100dvh"), "{html}");
             assert!(html.contains("one &amp; two"));
             assert!(html.contains("p{color:red}"));
             assert!(!html.contains("Ignored"));

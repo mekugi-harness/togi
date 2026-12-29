@@ -1,3 +1,14 @@
+diff --git a/lib/css/declaration/property-manager/utilities/CSSValueFormatter.js b/lib/css/declaration/property-manager/utilities/CSSValueFormatter.js
+--- a/lib/css/declaration/property-manager/utilities/CSSValueFormatter.js
++++ b/lib/css/declaration/property-manager/utilities/CSSValueFormatter.js
+@@ -1,6 +1,6 @@
+ import CSSStringUtility from './CSSStringUtility.js';
+ const COLOR_REGEXP = /^#([0-9a-fA-F]{3,4}){1,2}$|^(rgba?|hsla?)\((.*)\)$/;
+-const LENGTH_REGEXP = /^(0|[-+]?[0-9]*\.?[0-9]+)(in|cm|em|mm|pt|pc|px|ex|rem|vh|vw|ch|vw|vh|vmin|vmax|Q)$/;
++const LENGTH_REGEXP = /^(0|[-+]?[0-9]*\.?[0-9]+)(in|cm|em|mm|pt|pc|px|ex|rem|ch|[dsl]?v(?:w|h|min|max|i|b)|Q)$/;
+ const PERCENTAGE_REGEXP = /^[-+]?[0-9]*\.?[0-9]+%$/;
+ const DEGREE_REGEXP = /^[0-9]+deg$/;
+ const URL_REGEXP = /^url\(\s*([^)]*)\s*\)$/;
 diff --git a/lib/match-media/MediaQueryList.js b/lib/match-media/MediaQueryList.js
 --- a/lib/match-media/MediaQueryList.js
 +++ b/lib/match-media/MediaQueryList.js
