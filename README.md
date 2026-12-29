@@ -13,7 +13,7 @@ The name is 研ぎ, the polishing that brings out the flaws in a blade.
 
 togi needs [Bun](https://bun.sh) on `PATH` to run the page's JavaScript.
 
-Prebuilt binaries for Linux (x64, arm64) and macOS (arm64) are on
+Prebuilt binaries for Linux (x64, arm64) are on
 [GitHub Releases](https://github.com/mekugi-harness/togi/releases), with SHA256 checksums. To build
 with stable Rust instead:
 

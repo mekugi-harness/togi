@@ -33,5 +33,5 @@ does not run the worker.
 1. Set the version in `Cargo.toml`, run `cargo check`, and commit `Cargo.toml` and `Cargo.lock` as
    `release: vX.Y.Z`.
 2. Create a signed annotated tag `vX.Y.Z` on that commit and push both.
-3. The release workflow builds Linux x64, Linux arm64 and macOS arm64 archives with checksums and
-   publishes the GitHub release.
+3. The release workflow builds Linux x64 and arm64 archives with
+   checksums and publishes the GitHub release.
