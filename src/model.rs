@@ -92,6 +92,7 @@ impl Rgba {
 pub struct Style {
     pub display: String,
     pub position: String,
+    pub sticky_bottom: Option<f64>,
     pub float: String,
     pub flex_direction: String,
     pub flex_wrap: bool,
@@ -136,6 +137,7 @@ pub struct El {
     pub class: String,
     pub role: String,
     pub editable: bool,
+    pub submit_form: Option<usize>,
     pub focusable: bool,
     pub aria_hidden: bool,
     /// This element or an ancestor is aria-hidden or inert.

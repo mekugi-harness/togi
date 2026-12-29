@@ -327,6 +327,7 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
     let quad = |prefix: &str, suffix: &str| -> [f64; 4] {
         ["top", "right", "bottom", "left"].map(|side| px(&get(&format!("{prefix}-{side}{suffix}"))))
     };
+    let position = get("position");
     let display = get("display");
     // Blitz lays out subgrids as independent grids. The shorthand retains
     // the computed track list even when the longhand returns used widths.
@@ -358,7 +359,11 @@ fn style(doc: &BaseDocument, node: NodeId, parent: Option<&Style>) -> Style {
         display,
         icon_track_gap,
         column_subgrid,
-        position: get("position"),
+        sticky_bottom: (position == "sticky")
+            .then(|| get("bottom"))
+            .filter(|value| value.ends_with("px"))
+            .map(|value| px(&value)),
+        position,
         float: get("float"),
         flex_direction: get("flex-direction"),
         flex_wrap: get("flex-wrap") == "wrap",
@@ -483,6 +488,7 @@ fn name_hint(doc: &BaseDocument, node: &Node, tag: &str) -> bool {
 
 fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeId>) {
     let mut els: Vec<El> = vec![];
+    let mut submits = Vec::new();
     let mut labelled = HashSet::new();
     let mut nodes = vec![];
     let canvas = if dark {
@@ -552,6 +558,19 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             labelled.insert(target);
         }
         let at = els.len();
+        if match tag.as_str() {
+            "button" => !matches!(
+                attr("type").to_ascii_lowercase().as_str(),
+                "button" | "reset"
+            ),
+            "input" => matches!(
+                attr("type").to_ascii_lowercase().as_str(),
+                "submit" | "image"
+            ),
+            _ => false,
+        } {
+            submits.push(at);
+        }
         els.push(El {
             parent,
             children: vec![],
@@ -562,6 +581,7 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
             },
             class: attr("class"),
             role: attr("role"),
+            submit_form: None,
             editable: matches!(attr("contenteditable").as_str(), "true" | "plaintext-only"),
             focusable: node.is_focussable()
                 && attr("tabindex") != "-1"
@@ -617,6 +637,17 @@ fn extract(doc: &BaseDocument, size: (u32, u32), dark: bool) -> (Page, Vec<NodeI
         h: f64::from(size.1),
     };
     let mut page = Page { els, viewport };
+    // A form attribute overrides nesting and may point forward in the DOM.
+    for id in submits {
+        let owner = match doc.get_node(nodes[id]).and_then(|n| n.attr("form".into())) {
+            Some(name) => doc
+                .get_element_by_id(name)
+                .and_then(|target| nodes.iter().position(|&node| node == target))
+                .filter(|&at| page.els[at].tag == "form"),
+            None => page.ancestors(id).find(|&at| page.els[at].tag == "form"),
+        };
+        page.els[id].submit_form = owner;
+    }
     page.compute_ink();
     (page, nodes)
 }

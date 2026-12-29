@@ -259,6 +259,55 @@ const CASES: &[Case] = &[
     },
     Case {
         rule: Rule::BoxSpill,
+        bad: "<form style='height:100px;overflow:auto'><div style='height:92px'></div>
+              <button type=submit style='height:44px'>Send</button></form>",
+        good: &[
+            "<form style='height:100px;overflow:auto'><div style='height:92px'></div>
+             <button type=button style='height:44px'>More</button></form>",
+            "<form><div style='height:592px'></div><button type=submit>Send</button></form>",
+            "<section style='overflow:auto;height:100px'><div style='height:180px'></div>
+             <form><button type=submit>Send</button></form></section>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
+        bad: "<section style='height:120px;overflow-y:scroll'><form>
+              <div style='height:220px'></div><button>Send</button></form></section>",
+        good: &[
+            "<section style='height:120px;overflow-y:scroll'><form>
+             <div style='height:220px'></div><footer style='position:sticky;bottom:0'>
+             <button>Send</button></footer></form></section>",
+            "<section style='height:120px;overflow-y:scroll'><form>
+             <div style='height:64px'></div><button>Send</button></form></section>",
+            "<form style='height:120px;overflow:auto'><div style='height:180px'></div>
+             <footer style='position:sticky;bottom:8px;overflow:hidden'>
+             <button>Send</button></footer></form>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
+        bad: "<section style='height:120px;overflow:auto'><form>
+              <div style='height:180px'></div><footer>
+              <button style='position:sticky;bottom:0'>Send</button></footer></form></section>",
+        good: &[
+            "<section style='height:120px;overflow:auto'><form>
+             <div style='height:180px'></div><button style='position:sticky;bottom:0'>
+             Send</button></form></section>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
+        bad: "<div style='height:104px;overflow:clip'><form style='height:140px;overflow:auto'>
+              <div style='height:180px'></div><footer style='position:sticky;bottom:0'>
+              <input type=submit value=Send style='width:80px;height:44px'></footer></form></div>",
+        good: &[
+            "<div style='height:140px;overflow:clip'><form style='height:140px;overflow:auto'>
+             <div style='height:180px'></div><footer style='position:sticky;bottom:0'>
+             <input type=submit value=Send style='width:80px;height:44px'></footer></form></div>",
+        ],
+    },
+    Case {
+        rule: Rule::BoxSpill,
         bad: "<section style='height:40px;overflow:hidden'><button style='height:64px'>Submit</button></section>",
         good: &[
             "<section style='height:40px;overflow:auto'><button style='height:64px'>Submit</button></section>",
@@ -401,6 +450,37 @@ fn reports_the_escaping_box_once_not_its_labels() {
         assert_eq!(hits.len(), 1, "{body}");
         assert_eq!(hits[0].rule, "box-spill");
         assert_eq!(findings(&checker(&[Rule::TextSpill]), body).len(), 1);
+    }
+}
+
+#[test]
+fn reports_submit_inside_an_offscreen_clip_once() {
+    let body = "<form style='height:120px;overflow:auto'><div style='height:180px'></div>
+                <footer style='overflow:hidden'><button>Send</button></footer></form>";
+    let hits = findings(&checker(&[Rule::BoxSpill]), body);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].text, "Send");
+}
+
+#[test]
+fn checks_the_explicit_submit_owner() {
+    let checker = checker(&[Rule::BoxSpill]);
+    let check = |body| findings(&checker, body).len();
+    assert_eq!(
+        check(
+            "<section style='height:120px;overflow:auto'>
+             <form id=q style='height:180px'></form>
+             <footer><button type=submit form=q>Send</button></footer></section>"
+        ),
+        1
+    );
+    for body in [
+        "<form style='height:120px;overflow:auto'><div style='height:180px'></div>
+         <button form=missing>Send</button></form>",
+        "<section style='height:120px;overflow:auto'><div style='height:180px'></div>
+         <button form=q>Send</button><form id=q style='height:60px'></form></section>",
+    ] {
+        assert_eq!(check(body), 0, "{body}");
     }
 }
 

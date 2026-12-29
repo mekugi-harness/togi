@@ -17,6 +17,116 @@ fn action(el: &El) -> bool {
         && el.style.display != "inline"
 }
 
+fn padding_box(el: &El) -> Rect {
+    let [top, right, bottom, left] = el.style.border_width;
+    Rect {
+        x: el.rect.x + left,
+        y: el.rect.y + top,
+        w: el.rect.w - left - right,
+        h: el.rect.h - top - bottom,
+    }
+}
+
+struct PanelView<'a> {
+    rect: Rect,
+    window: Rect,
+    edge: Option<&'a El>,
+    scroll: bool,
+}
+
+fn panel_view(page: &Page, id: usize) -> Option<PanelView<'_>> {
+    let path: Vec<_> = page
+        .ancestors(id)
+        .take_while(|&at| !matches!(page.els[at].tag.as_str(), "body" | "html"))
+        .collect();
+    let mut window = page.viewport;
+    let mut edge = None;
+    let mut scroll = false;
+    let (mut top, mut bottom) = (window.y, window.bottom());
+    let mut scroll_bottom = None;
+    let mut shift = 0.0;
+
+    // Walk outside in so a sticky footer moves its own clip and descendants
+    // together. Its nearest scrollport may itself be clipped further out.
+    for at in path.into_iter().rev().chain([id]) {
+        let el = &page.els[at];
+        if el.style.animated {
+            return None;
+        }
+        // Blitz returns normal-flow positions. A bottom inset can pull the
+        // footer up, but only to the start of its containing block.
+        if let (Some(bottom), Some(limit)) = (el.style.sticky_bottom, scroll_bottom) {
+            let parent = &page.els[el.parent?];
+            let start = padding_box(parent).y + parent.style.padding[0];
+            let target: f64 = limit - bottom - el.rect.h - shift;
+            shift += target.max(start).min(el.rect.y) - el.rect.y;
+        }
+        if at == id {
+            break;
+        }
+        let clip = padding_box(el).moved((0.0, shift));
+        let oy = el.style.overflow_y.as_str();
+        scroll |= matches!(oy, "auto" | "scroll");
+        if matches!(oy, "auto" | "scroll" | "hidden") {
+            scroll_bottom = Some(clip.bottom());
+        }
+        // Keep the lower edge even when a whole wrapper falls below it.
+        // That hides the button, not necessarily its owning form.
+        if oy != "visible" {
+            top = top.max(clip.y);
+            if clip.bottom() <= bottom {
+                bottom = clip.bottom();
+                edge = Some(el);
+            }
+        }
+        if el.style.overflow_x != "visible" {
+            let right = window.right().min(clip.right());
+            window.x = window.x.max(clip.x);
+            window.w = right - window.x;
+        }
+    }
+    window.y = top.min(bottom);
+    window.h = bottom - window.y;
+    Some(PanelView {
+        rect: page.els[id].rect.moved((0.0, shift)),
+        window,
+        edge,
+        scroll,
+    })
+}
+
+/// Normal content can scroll away. For a visible form, check whether a
+/// local panel cuts off its submit action in the initial scroll position.
+fn clipped_submit(page: &Page, id: usize, owner: usize) -> Option<Hit> {
+    let view = panel_view(page, id)?;
+    let panel = view.edge?;
+    let button = view.rect;
+    let lost = (button.bottom() - view.window.bottom()).min(button.h);
+    if !view.scroll
+        || lost <= SLACK
+        || view.window.w <= 0.0
+        || button.right() <= view.window.x
+        || button.x >= view.window.right()
+        || !page.els[owner].shown()
+    {
+        return None;
+    }
+    let form = panel_view(page, owner)?;
+    if form.window.intersect(form.rect)?.h <= SLACK {
+        return None;
+    }
+    Some(Hit::new(
+        Rule::BoxSpill,
+        id,
+        format!(
+            "submit control has {}px of {}px hidden below `{}`",
+            round(lost),
+            round(button.h),
+            panel.name()
+        ),
+    ))
+}
+
 /// A local scrollport owns overflow on its axis. A crop is normal for media,
 /// but cutting through an action can make it unusable.
 pub(super) fn check(page: &Page, id: usize, hits: &mut Vec<Hit>) {
@@ -33,6 +143,12 @@ pub(super) fn check(page: &Page, id: usize, hits: &mut Vec<Hit>) {
         return;
     }
 
+    if let Some(owner) = el.submit_form
+        && let Some(hit) = clipped_submit(page, id, owner)
+    {
+        hits.push(hit);
+        return;
+    }
     let mut x = true;
     let mut y = bounded;
     for at in page.ancestors(id) {

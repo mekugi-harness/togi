@@ -78,6 +78,10 @@ gives far better coverage, because stories bring their own data.
 | `row-outlier` | One row whose trailing control is out of line with the rest |
 | `page-scroll` | A page that scrolls although its full-height pane already does |
 
+`box-spill` also flags visible forms whose submit button is partly or fully
+below a scrolling panel's edge before scrolling. A sticky footer can keep
+the action in view.
+
 `focus-border`, `nested-border`, `border-stack` and `border-box` enforce a design policy: separate
 with elevation or spacing, and never draw focus as a border. If your design uses outlined cards,
 select the other rules with `--only`. Removing a focus outline needs a visible replacement, such as
